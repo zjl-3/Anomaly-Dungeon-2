@@ -1,3 +1,11 @@
+# Anomaly-Dungeon-2 · 模块化版（工程重构）
+
+> 本目录是单文件版（v0.7）的**模块化重构**：玩法逻辑 100% 原样搬移、零改动，只重组了代码结构。
+> 架构与模块地图见 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**；调试面板 `?debug=1`；QA/模拟脚本 `tools/` 全部兼容。
+> 目录速览：`src/core` 引擎层 ｜ `src/data` 纯内容数据 ｜ `src/game` 玩法逻辑 ｜ `src/render` 表现层 ｜ `main.js` 启动装配。
+
+---
+
 # Anomaly-Dungeon-2 · 异象地牢·万象纪元
 
 单文件 HTML 游戏原型预览版仓库。直接打开 [index.html](index.html) 即可体验（无服务器、无外部依赖、支持桌面与移动端），或访问 GitHub Pages：**https://zjl-3.github.io/Anomaly-Dungeon-2/**
