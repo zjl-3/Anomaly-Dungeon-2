@@ -1701,6 +1701,21 @@ function drawBossArt(e) {
     ctx.fillText(e.shieldHp>0 ? '盾 '+e.shieldHp : '无敌', x, y-R-10);
   }
   if (e.enraged) { ctx.strokeStyle='rgba(255,60,60,.85)'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(x,y,R+20+Math.sin(t*10)*2,0,Math.PI*2); ctx.stroke(); }
+  if (e.castTimer > 0 && e.castDur > 0) {
+    const prog = clamp(1 - e.castTimer / e.castDur, 0, 1);
+    const bw = 76, bx = x - bw / 2, by = y - R - 30;
+    ctx.fillStyle = 'rgba(8,12,24,.85)'; ctx.fillRect(bx - 2, by - 2, bw + 4, 10);
+    ctx.fillStyle = '#ffe9a8'; ctx.fillRect(bx, by, bw * prog, 6);
+    ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1; ctx.strokeRect(bx - 2, by - 2, bw + 4, 10);
+    ctx.fillStyle = '#fff2c0'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(e.castName + ' · 冲刺打断', x, by - 6);
+    ctx.strokeStyle = rgba('#ffe9a8', .35 + .5 * prog); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, R + 26 * (1 - prog * .55), 0, Math.PI * 2); ctx.stroke();
+  }
+  if (e.stunTimer > 0) {
+    ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('打断! 硬直', x, y - R - 14);
+  }
 }
 // ============================================================
 //  美术层 II · 特效 / 环境 / 后处理
@@ -2488,7 +2503,7 @@ const ULT_INFO = {
 function ultReady() {
   return (G.ultCharge || 0) >= 100 && (G.ultUses || 0) < ULT_MAX_USES && (G.ultCd || 0) <= 0;
 }
-const ULT_GAIN = { xiuxian:0.8, wufu:1.05, guixiu:1.25, leifa:0.6, jigong:0.72, fushi:1.1, yingsha:0.6 };
+const ULT_GAIN = { xiuxian:0.8, wufu:1.05, guixiu:1.05, leifa:0.6, jigong:0.72, fushi:1.1, yingsha:0.6 };
 function addUltCharge(n) {
   if (G.state !== 'play') return;
   if ((G.ultCharge || 0) >= 100) return;
@@ -2506,7 +2521,10 @@ function clearBulletsAround(x, y, r) {
 }
 function ultControl(e, freezeDur, slowDur) {
   if (!e || e.isAlly || e.dead) return;
-  if (e.isBoss) e.slowTimer = Math.max(e.slowTimer || 0, slowDur || 2);
+  if (e.isBoss) {
+    e.slowTimer = Math.max(e.slowTimer || 0, slowDur || 2);
+    if (e.castTimer > 0) interruptBossCast(e); // 控制型大招同样可打断读条
+  }
   else { e.freezeTimer = Math.max(e.freezeTimer || 0, freezeDur); e.slowTimer = Math.max(e.slowTimer || 0, freezeDur); }
 }
 function castUlt() {
@@ -2652,7 +2670,7 @@ function spawnEnemy(type, roomNum, x, y) {
     isAlly:false, isBoss:false, shielded:false, shieldHp:cfg.params.shieldHp||0,
     life:999, slowTimer:0, freezeTimer:0, burnTimer:0, vulnTimer:0, burnTick:0,
     hidden:false, buried:false, invuln:false, orbitAngle:rand(0,6.28), aimTimer:0,
-    healTimer:cfg.params.interval||2, summonTimer:cfg.params.interval||3, frostDeath:cfg.params.frostDeath||0,
+    healTimer:cfg.params.interval||2, healsLeft:Math.max(2, 8 - Math.floor(roomNum/6)), summonTimer:cfg.params.interval||3, frostDeath:cfg.params.frostDeath||0,
   };
   G.enemies.push(e); return e;
 }
@@ -2872,8 +2890,13 @@ function updateEnemyAI(e, dt, spd, atk) {
       e.timer-=dt;
       if (e.timer<=0) {
         e.timer=(q.interval||2.6)*atk;
-        for (const o of G.enemies) if (!o.isAlly&&o!==e&&o.hp<o.maxHp&&dist(e.x,e.y,o.x,o.y)<150) {
-          o.hp=Math.min(o.maxHp,o.hp+(q.heal||2)); drawGlow(o.x,o.y,18,'#a8ff9f',.5); break;
+        const heal=Math.max(1, Math.round((q.heal||2) * (1 - Math.max(0, G.room - 10) * .03)));
+        if (e.healsLeft==null || e.healsLeft>0) {
+          for (const o of G.enemies) if (!o.isAlly&&o!==e&&o.hp<o.maxHp&&dist(e.x,e.y,o.x,o.y)<150) {
+            o.hp=Math.min(o.maxHp,o.hp+heal); drawGlow(o.x,o.y,18,'#a8ff9f',.5);
+            if (e.healsLeft!=null) e.healsLeft--;
+            break;
+          }
         }
         spawnRing(e.x,e.y,30,'#a8ff9f',.35,2);
       }
@@ -2911,7 +2934,7 @@ function updateEnemyAI(e, dt, spd, atk) {
       moveEnemy(e,-dx/d*S0*spd*dt,-dy/d*S0*spd*dt);
       e.summonTimer-=dt;
       if (e.summonTimer<=0) { e.summonTimer=(q.interval||4.5)*atk;
-        for (let k=0;k<(q.count||2);k++) spawnEnemy(q.spawn||'swarmlet',G.room,e.x+rand(-20,20),e.y+rand(-20,20));
+        for (let k=0;k<(q.count||2);k++) spawnRoomSummon(q.spawn||'swarmlet',e.x+rand(-20,20),e.y+rand(-20,20));
         spawnRing(e.x,e.y,26,e.color,.4,2); }
       break;
     case 'pull':
@@ -2942,6 +2965,7 @@ function spawnBoss(roomNum) {
     invuln:false, hidden:false, shieldHp:0, enraged:false,
     vacateTimer:5, vacating:0, summonedAtHalf:false, darkPlayerId:null,
     abyssWindow:0, abyssPrevMinions:0,
+    castCd:5.5, castTimer:0, castDur:0, castName:'', stunTimer:0,
     transition:0, phaseName:'', slowTimer:0, freezeTimer:0, burnTimer:0, vulnTimer:0, burnTick:0 };
   if (cfg.type==='abyss') { e.invuln=true; for(let i=0;i<2;i++) spawnAbyssMinion(roomNum); }
   if (cfg.type==='chaos') e.shieldHp=5+lv;
@@ -2959,6 +2983,14 @@ function spawnAbyssMinion(roomNum) {
   if (abyssMinionCount() >= ABYSS_MINION_CAP) return false;
   spawnEnemy('minion', roomNum); return true;
 }
+// 高层「召唤 + 治疗」拖局收敛：动态召唤物总量上限
+const ROOM_SUMMON_CAP = 8;
+const SUMMON_TYPES = new Set(['swarmlet','minion','frostling','splitter']);
+function roomSummonCount() { return G.enemies.filter(e => SUMMON_TYPES.has(e.type) && !e.isAlly && !e.dead).length; }
+function spawnRoomSummon(type, x, y) {
+  if (roomSummonCount() >= ROOM_SUMMON_CAP) return null;
+  return spawnEnemy(type, G.room, x, y);
+}
 function spawnDarkPlayer(roomNum) {
   const p=G.player;
   // P0 修复：暗影化身固定出生点可能落在墙/可破坏箱里 → 用最近的空格中心，并兜底校验
@@ -2975,6 +3007,131 @@ function spawnDarkPlayer(roomNum) {
     isAlly:false, isBoss:false, shieldHp:0, slowTimer:0, freezeTimer:0, burnTimer:0, vulnTimer:0, burnTick:0 };
   G.enemies.push(e); return e;
 }
+// ============================================================
+//  Boss 非弹幕读条技能（v0.5）：可读预警 + 冲刺/控制打断 + 硬直奖励
+// ============================================================
+const BOSS_CASTS = {
+  nameless:  { name:'镜影换位', dur:1.3,  cd:9.0,  hint:'冲刺打断 · 否则与残影换位' },
+  abyss:     { name:'深渊吞噬', dur:1.4,  cd:9.5,  hint:'清小怪或冲刺打断 · 否则吞噬小怪回血' },
+  chaos:     { name:'秩序重构', dur:1.45, cd:10.0, hint:'冲刺打断 · 否则重置护盾并落下相位场' },
+  night:     { name:'长夜降临', dur:1.45, cd:10.0, hint:'冲刺打断 · 否则夜域笼罩并瞬移背后' },
+  void:      { name:'引力坍缩', dur:1.35, cd:9.5,  hint:'冲刺打断 · 否则强拉并留下黑洞' },
+  ember:     { name:'熔岩改写', dur:1.5,  cd:9.0,  hint:'冲刺打断 · 否则铺设熔岩带' },
+  frostking: { name:'绝对零度', dur:1.45, cd:9.5,  hint:'冲刺打断 · 否则冻结脚下区域' },
+  clock:     { name:'时间回溯', dur:1.4,  cd:10.0, hint:'冲刺打断 · 否则回溯护盾并加速' },
+  hydra:     { name:'万相再生', dur:1.45, cd:9.5,  hint:'冲刺打断 · 否则召唤并回血' },
+};
+function startBossCast(e) {
+  const cfg = BOSS_CASTS[e.bossType];
+  if (!cfg || e.hidden || e.entering || e.transition > 0 || e.invuln) return;
+  if (e.bossType === 'abyss' && e.abyssWindow > 0) return;
+  e.castName = cfg.name; e.castDur = cfg.dur; e.castTimer = cfg.dur;
+  e.castCd = cfg.cd * (e.phase >= 3 ? .88 : 1);
+  showToast(`${e.name} · ${cfg.name}｜${cfg.hint}`);
+  spawnRing(e.x, e.y, e.r + 26, '#ffe9a8', cfg.dur, 3);
+  sfx('boss');
+}
+function interruptBossCast(e) {
+  if (!e || !e.castTimer) return false;
+  e.castTimer = 0; e.castDur = 0; e.castName = '';
+  e.stunTimer = 1.5;
+  e.castCd = (BOSS_CASTS[e.bossType]?.cd || 10) * .95;
+  G.shake = Math.max(G.shake, 8); screenFlash(.22, '#ffe9a8');
+  spawnRing(e.x, e.y, 56, '#ffe9a8', .4, 3);
+  spawnParticles(e.x, e.y, 14, '#ffe9a8', 'shard');
+  showToast('打断成功 · Boss 硬直 1.5s');
+  return true;
+}
+function resolveBossCast(e) {
+  const p = G.player, cfg = BOSS_CASTS[e.bossType];
+  e.castTimer = 0; e.castDur = 0; e.castName = '';
+  if (!cfg) return;
+  screenFlash(.28, e.color); G.shake = Math.max(G.shake, 9);
+  spawnRing(e.x, e.y, 52, e.color, .45, 3);
+  const oldX = e.x, oldY = e.y;
+  switch (e.bossType) {
+    case 'nameless': {
+      // 与场上最远的残影/分身换位；无则闪现到玩家侧后方，原位留下减速场
+      let tgt = null, best = -1;
+      for (const o of G.enemies) {
+        if (o === e || o.isBoss || o.dead) continue;
+        const d = dist(e.x, e.y, o.x, o.y);
+        if (d > best) { best = d; tgt = o; }
+      }
+      let nx, ny;
+      if (tgt && best > 40) { nx = tgt.x; ny = tgt.y; }
+      else { const ang = rnd() * Math.PI * 2; nx = clamp(p.x + Math.cos(ang) * 100, OX + 34, OX + ROOM_W * S - 34); ny = clamp(p.y + Math.sin(ang) * 90, OY + 34, OY + ROOM_H * S - 34); }
+      if (!circleHitsWall(nx, ny, e.r)) { e.x = nx; e.y = ny; }
+      G.hazards.push({ type:'rune', x:oldX, y:oldY, r:40, life:2.8, maxLife:2.8, tick:.7, dmg:hazardDmg(), slow:.4 });
+      break;
+    }
+    case 'abyss': {
+      const n = abyssMinionCount();
+      if (n > 0) {
+        const heal = Math.min(8, n * 3);
+        e.hp = Math.min(e.maxHp, e.hp + heal);
+        for (const o of G.enemies) if (o.type === 'minion' && !o.isAlly) o.damage += 1;
+        showToast(`深渊吞噬 · 回复 ${heal} HP`);
+      }
+      break;
+    }
+    case 'chaos':
+      e.shieldHp = Math.max(e.shieldHp, 2 + e.phase * 2);
+      G.hazards.push({ type:'fire', x:p.x, y:p.y, r:46, life:1.6, maxLife:1.6, tick:.55, dmg:hazardDmg() });
+      spawnRing(p.x, p.y, 46, '#ff8844', .5, 3);
+      break;
+    case 'night': {
+      G.nightDomain = true;
+      const ang = Math.atan2(p.y - e.y, p.x - e.x);
+      const nx = clamp(p.x + Math.cos(ang) * 95, OX + 34, OX + ROOM_W * S - 34);
+      const ny = clamp(p.y + Math.sin(ang) * 95, OY + 34, OY + ROOM_H * S - 34);
+      if (!circleHitsWall(nx, ny, e.r)) { e.x = nx; e.y = ny; }
+      break;
+    }
+    case 'void': {
+      const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
+      const tx = p.x + dx / d * 85, ty = p.y + dy / d * 85;
+      if (!circleHitsWall(tx, ty, p.r)) { p.x = tx; p.y = ty; }
+      G.hazards.push({ type:'blackhole', x:rand(OX+60,OX+ROOM_W*S-60), y:rand(OY+55,OY+ROOM_H*S-55), r:56, life:3.8, maxLife:3.8, dmg:hazardDmg() });
+      break;
+    }
+    case 'ember': {
+      const dx = p.x - e.x, dy = p.y - e.y;
+      for (let i = 1; i <= 3; i++) {
+        const hx = clamp(e.x + dx * (i / 3), OX + 45, OX + ROOM_W * S - 45);
+        const hy = clamp(e.y + dy * (i / 3), OY + 40, OY + ROOM_H * S - 40);
+        G.hazards.push({ type:'lava', x:hx, y:hy, r:30, life:3.2, maxLife:3.2, tick:.65, dmg:hazardDmg() });
+      }
+      break;
+    }
+    case 'frostking':
+      G.hazards.push({ type:'rune', x:p.x, y:p.y, r:46, life:2, maxLife:2, tick:1, dmg:hazardDmg(), freeze:true });
+      spawnRing(p.x, p.y, 46, '#9fe8ff', .5, 3);
+      break;
+    case 'clock':
+      e.shieldHp = Math.max(e.shieldHp, 2);
+      G.slowmoTimer = Math.max(G.slowmoTimer, 1.5); G.slowFactor = 1.5;
+      showToast('时间回溯 · 弹幕加速');
+      break;
+    case 'hydra':
+      e.hp = Math.min(e.maxHp, e.hp + 2);
+      for (let i = 0; i < 2; i++) spawnRoomSummon('swarmlet', e.x + rand(-34, 34), e.y + rand(-34, 34));
+      break;
+  }
+}
+function updateBossCast(e, dt) {
+  if (!BOSS_CASTS[e.bossType]) return false;
+  if (e.stunTimer > 0) { e.stunTimer -= dt; return true; }
+  if (e.castTimer > 0) {
+    e.castTimer -= dt;
+    if (e.bossType === 'abyss' && abyssMinionCount() === 0) { interruptBossCast(e); return true; }
+    if (e.castTimer <= 0) resolveBossCast(e);
+    return e.castTimer > 0;
+  }
+  e.castCd = (e.castCd || 0) - dt;
+  if (e.castCd <= 0) startBossCast(e);
+  return e.castTimer > 0;
+}
 function bossTransition(e, ph) {
   e.phase=ph; if (e.__rec) e.__rec.phases = Math.max(e.__rec.phases, ph); e.transition=.7; e.invuln=true; e.timer=1.0;
   screenFlash(.4,e.color); G.shake=12; spawnRing(e.x,e.y,90,e.color,.6,4);
@@ -2988,8 +3145,8 @@ function bossTransition(e, ph) {
   if (e.bossType==='chaos') e.shieldHp=4+e.phase*2;
   if (e.bossType==='night' && ph>=2) { for(let i=0;i<2;i++) spawnEnemy('core',G.room); }
   if (e.bossType==='nameless' && ph>=2) { e.darkPlayerId=spawnDarkPlayer(G.room).id; }
-  if (e.bossType==='frostking' && ph>=2) { for(let i=0;i<2;i++) spawnEnemy('frostling',G.room); }
-  if (e.bossType==='hydra' && ph>=2) { for(let i=0;i<2;i++) spawnEnemy('swarmlet',G.room); }
+  if (e.bossType==='frostking' && ph>=2) { for(let i=0;i<2;i++) spawnRoomSummon('frostling'); }
+  if (e.bossType==='hydra' && ph>=2) { for(let i=0;i<2;i++) spawnRoomSummon('swarmlet'); }
   if (e.bossType==='ember' && ph>=2) G.hazards.push({type:'lava',x:rand(OX+60,OX+ROOM_W*S-60),y:rand(OY+50,OY+ROOM_H*S-50),r:40,life:5,maxLife:5,tick:.7,dmg:hazardDmg()});
 }
 function updateBoss(e, dt) {
@@ -3022,6 +3179,7 @@ function updateBoss(e, dt) {
     if (!G.enemies.find(x=>x.id===e.darkPlayerId)) { e.hidden=false; e.invuln=false; e.enterTimer=.4; }
     return;
   }
+  if (updateBossCast(e, dt)) return; // 读条/硬直期间暂停普通弹幕，保证机制可读
   const spd=getEnemySpeedMult()*(e.enraged?1.35:1)*(G.nightDomain?.72:1), atk=getEnemyAttackRateMult();
   const fn=BOSS_AI[e.bossType]; if (fn) fn(e,dt,spd,atk);
 }
@@ -3140,7 +3298,7 @@ const BOSS_AI = {
       const p=G.player; G.hazards.push({type:'rune',x:p.x,y:p.y,r:42,life:2,maxLife:2,tick:1,dmg:hazardDmg(),freeze:true});
       spawnRing(p.x,p.y,42,'#9fe8ff',.5,3); }
     if (e.phase===3) { e.cloneTimer=(e.cloneTimer||4)-dt; if (e.cloneTimer<=0) { e.cloneTimer=4*atk;
-      for(let i=0;i<2;i++) spawnEnemy('frostling',G.room,e.x+rand(-40,40),e.y+rand(-40,40)); } }
+      for(let i=0;i<2;i++) spawnRoomSummon('frostling',e.x+rand(-40,40),e.y+rand(-40,40)); } }
   },
   clock(e,dt,spd,atk) {
     bossApproach(e,dt,spd,130,18+e.phase*8);
@@ -3275,6 +3433,7 @@ function damageEnemy(e, dmg, fromReflect, src) {
   if (e.isAlly || e.invuln || e.hidden || e.buried) return;
   if (fromReflect && e.isBoss && e.bossType==='chaos') return;
   if (e.isBoss && e.bossType==='abyss' && !(e.abyssWindow>0) && G.enemies.some(x=>x.type==='minion'&&!x.isAlly)) return;
+  if (e.isBoss && e.castTimer > 0 && src === 'dash') interruptBossCast(e);
   // 破甲（碎星 Lv1/2 +50%/+100%，破甲 Lv3 完全无视）
   const pierce = Math.min(1, AV('pierceShield') + AV('shieldBreak') + CS('pierceShield') + CV('shieldBreak'));
   let out = dmg;
@@ -3337,7 +3496,7 @@ function killEnemy(e) {
   // 死亡效果
   if (e.type==='splitter'||e.type==='matriarch'||(e.params&&e.params.spawn)) {
     const n=(e.params&&e.params.spawn)||(e.type==='matriarch'?3:2);
-    for(let i=0;i<n;i++) spawnEnemy('swarmlet',G.room,e.x+rand(-16,16),e.y+rand(-16,16));
+    for(let i=0;i<n;i++) spawnRoomSummon('swarmlet',e.x+rand(-16,16),e.y+rand(-16,16));
   }
   if (e.type==='crystal') fireRingB(e,10,140,'#a8f0ff',1);
   if (e.frostDeath) for(const o of G.enemies) if(!o.isAlly&&dist(e.x,e.y,o.x,o.y)<70) o.freezeTimer=1;
