@@ -403,7 +403,7 @@ const G = {
   pausePrevState: 'play', rewardTimer: null, rewardTimerSuspended: false,
   roomElapsed: 0, stuckTimer: 0, lastEnemyCount: 0,
   staleTimer: 0, lastRoomHp: 0, decayTick: 0, decayNotified: false,
-  bossIntroTimer: 0, flash: 0, flashColor: '#ffffff', slowmoTimer: 0,
+  bossIntroTimer: 0, flash: 0, flashColor: '#ffffff', slowmoTimer: 0, hitStop: 0, bossPressure: 0, heartTimer: 0,
   gravitySource: null, nightDomain: false,
   classIndex: 0, classId: 'xiuxian', classLevel: 1, spirit: 0, auraTimer: 0, pathProgress: 0,
   specialMode: 'normal', pendingReplaceId: null, specialPrevChoices: null,
@@ -783,6 +783,7 @@ function sfx(kind) {
     case 'hurt': playNote(140, 0.24, 'square', 0.06, 0.4); break;
     case 'synergy': playNote(660, 0.16, 'triangle', 0.06, 1.5); setTimeout(() => playNote(990, 0.24, 'triangle', 0.05), 110); break;
     case 'boss': playNote(70, 0.7, 'sawtooth', 0.07, 0.6); break;
+    case 'heart': playNote(52, 0.22, 'sine', 0.075, 0.45); setTimeout(() => playNote(46, 0.18, 'sine', 0.055, 0.45), 140); break;
     case 'level': playNote(440, 0.2, 'triangle', 0.05, 2); break;
   }
 }
@@ -855,6 +856,7 @@ function returnToTitle() {
   G.rings = []; G.floaters = []; G.motes = []; G.totems = [];
   G.gravitySource = null; G.nightDomain = false; G.shake = 0; G.flash = 0;
   G.slowmoTimer = 0; G.slowFactor = 1; G.roomElapsed = 0; G.stuckTimer = 0;
+  G.hitStop = 0; G.bossPressure = 0; G.heartTimer = 0; G.deathBlasts = null;
   G.rewardTimerSuspended = false;
 }
 function cancelReward() {
@@ -1728,6 +1730,28 @@ function drawBossArt(e) {
     ctx.strokeStyle = rgba(immune ? '#ff3b3b' : '#ffb347', .25 + .55 * prog); ctx.lineWidth = immune ? 4 : 3;
     ctx.beginPath(); ctx.arc(x, y, R + 32 * (1 - prog * .6), 0, Math.PI * 2); ctx.stroke();
   }
+  // v0.7 追击冲刺预警：虚线弹道 + 终点红圈（预警 0.5s）→ 冲刺阶段拉出残影轨迹
+  if (e.chaseDash) {
+    const cd = e.chaseDash;
+    if (cd.tel > 0) {
+      const prog = clamp(1 - cd.tel / .5, 0, 1);
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = `rgba(255,70,60,${(.35 + .45 * prog).toFixed(3)})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(cd.tx, cd.ty); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = `rgba(255,70,60,${(.5 + .4 * prog).toFixed(3)})`; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(cd.tx, cd.ty, 26 * (1.4 - .4 * prog), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    } else if (cd.dashing > 0) {
+      const dx = cd.tx - x, dy = cd.ty - y, d = Math.hypot(dx, dy) || 1;
+      ctx.strokeStyle = 'rgba(255,70,60,.5)'; ctx.lineWidth = 3;
+      for (let i = 1; i <= 3; i++) {
+        ctx.beginPath(); ctx.moveTo(x - dx / d * i * 14, y - dy / d * i * 14);
+        ctx.lineTo(x - dx / d * (i * 14 + 12), y - dy / d * (i * 14 + 12)); ctx.stroke();
+      }
+    }
+  }
   if (e.castRecovery > 0) {
     ctx.strokeStyle = rgba('#a8ffea', .5); ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(x, y, R + 10, 0, Math.PI * 2); ctx.stroke();
@@ -1757,6 +1781,20 @@ function spawnFloater(x, y, text, color, big) {
 function screenFlash(a, color) { G.flash = Math.max(G.flash, a); G.flashColor = color || '#ffffff'; }
 
 function updateFx(dt) {
+  // v0.7 Boss 死亡连环殉爆
+  if (G.deathBlasts && G.deathBlasts.length) {
+    for (const b of G.deathBlasts) {
+      b.delay -= dt;
+      if (b.delay <= 0) {
+        spawnParticles(b.x, b.y, 16, '#ffaa44', 'shard');
+        spawnRing(b.x, b.y, 56, G.deathBlastColor, .4, 4);
+        spawnParticles(b.x, b.y, 22, G.deathBlastColor, 'shard');
+        G.shake = Math.max(G.shake, 10); sfx('boom');
+        b.done = true;
+      }
+    }
+    G.deathBlasts = G.deathBlasts.filter(b => !b.done);
+  }
   for (let i = G.particles.length - 1; i >= 0; i--) {
     const p = G.particles[i];
     p.x += p.vx * dt; p.y += p.vy * dt;
@@ -1963,9 +2001,20 @@ function drawPostFX() {
     ctx.globalAlpha = (hasCurse('fog') ? .5 : .32) + (hasCurse('vignette') && hasCurse('fog') ? .3 : 0);
     ctx.drawImage(VIGNETTE, 0, 0, CW, CH); ctx.globalAlpha = 1;
   }
-  // Boss 房红色氛围
+  // Boss 房红色氛围（v0.7：威压渐紧，狂暴时边缘红晕加剧）
   const boss = G.enemies.find(e => e.isBoss && !e.hidden);
-  if (boss) { ctx.fillStyle = rgba(boss.color, .05); ctx.fillRect(0, 0, CW, CH); }
+  if (boss) {
+    ctx.fillStyle = rgba(boss.color, .05); ctx.fillRect(0, 0, CW, CH);
+    const bp = G.bossPressure || 0;
+    if (bp > 0.05) {
+      const enrageBoost = boss.enraged ? .55 : 0;
+      const pulse = .12 + Math.sin(G.time * (boss.enraged ? 7 : 3.4)) * .05;
+      const g = ctx.createRadialGradient(CW/2, CH/2, CH*.42, CW/2, CH/2, CH*.92);
+      g.addColorStop(0, 'rgba(160,0,22,0)');
+      g.addColorStop(1, `rgba(160,0,22,${Math.min(.5, (bp * .3 + enrageBoost) * pulse * 3).toFixed(3)})`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, CW, CH);
+    }
+  }
   // 慢速
   if (G.slowmoTimer > 0) { ctx.fillStyle = 'rgba(90,170,255,.07)'; ctx.fillRect(0, 0, CW, CH); }
   // 受伤红边
@@ -2981,6 +3030,7 @@ function spawnBoss(roomNum) {
     vacateTimer:5, vacating:0, summonedAtHalf:false, darkPlayerId:null,
     abyssWindow:0, abyssPrevMinions:0,
     castCd:5.5, castTimer:0, castDur:0, castName:'', castTarget:null, castRecovery:0,
+    comboTimer:0, comboInfo:null, chaseDash:null, hasteTimer:0,
     transition:0, phaseName:'', slowTimer:0, freezeTimer:0, burnTimer:0, vulnTimer:0, burnTick:0 };
   if (cfg.type==='abyss') { e.invuln=true; for(let i=0;i<2;i++) spawnAbyssMinion(roomNum); }
   if (cfg.type==='chaos') e.shieldHp=5+lv;
@@ -3026,15 +3076,24 @@ function spawnDarkPlayer(roomNum) {
 //  Boss 非弹幕读条技能（v0.6）：霸体不可打断 + 分层减伤/免疫 + 落点锁定 + 破绽窗
 // ============================================================
 const BOSS_CASTS = {
-  nameless:  { name:'镜影换位', dur:1.3,  cd:9.0,  hint:'不可打断 · 离开红圈，避免被换位贴脸' },
-  abyss:     { name:'深渊吞噬', dur:1.4,  cd:9.5,  hint:'不可打断 · 清小怪可削弱回血' },
-  chaos:     { name:'秩序重构', dur:1.45, cd:10.0, hint:'不可打断 · 离开锁定火场，待破绽爆发' },
-  night:     { name:'长夜降临', dur:1.45, cd:10.0, hint:'不可打断 · 离开锁定落点，勿被瞬移贴身' },
-  void:      { name:'引力坍缩', dur:1.35, cd:9.5,  hint:'不可打断 · 远离黑洞落点，留冲刺抗拉扯' },
-  ember:     { name:'熔岩改写', dur:1.5,  cd:9.0,  hint:'不可打断 · 侧移避开熔岩带' },
-  frostking: { name:'绝对零度', dur:1.45, cd:9.5,  hint:'不可打断 · 离开锁定冰域' },
-  clock:     { name:'时间回溯', dur:1.4,  cd:10.0, hint:'不可打断 · 蓄势待破绽，勿硬拼' },
-  hydra:     { name:'万相再生', dur:1.45, cd:9.5,  hint:'不可打断 · 优先清新生小怪，待破绽爆发' },
+  nameless:  { name:'镜影换位', dur:1.3,  cd:9.0,  hint:'不可打断 · 离开红圈，避免被换位贴脸',
+    combo:{ name:'镜潮横扫', dur:0.8, n:10, spd:200, kind:'ring' } },
+  abyss:     { name:'深渊吞噬', dur:1.4,  cd:9.5,  hint:'不可打断 · 清小怪可削弱回血',
+    combo:{ name:'暗渊喷涌', dur:0.75, n:7, spd:190, kind:'fan' } },
+  chaos:     { name:'秩序重构', dur:1.45, cd:10.0, hint:'不可打断 · 离开锁定火场，待破绽爆发',
+    combo:{ name:'相位乱流', dur:0.8, n:14, spd:170, kind:'spiral' } },
+  night:     { name:'长夜降临', dur:1.45, cd:10.0, hint:'不可打断 · 离开锁定落点，勿被瞬移贴身',
+    combo:{ name:'夜幕重压', dur:0.75, n:3, spd:150, kind:'homing' } },
+  void:      { name:'引力坍缩', dur:1.35, cd:9.5,  hint:'不可打断 · 远离黑洞落点，留冲刺抗拉扯',
+    combo:{ name:'引力残响', dur:0.7, n:6, spd:185, kind:'aimed' } },
+  ember:     { name:'熔岩改写', dur:1.5,  cd:9.0,  hint:'不可打断 · 侧移避开熔岩带',
+    combo:{ name:'烈焰风暴', dur:0.8, n:8, spd:195, kind:'ring' } },
+  frostking: { name:'绝对零度', dur:1.45, cd:9.5,  hint:'不可打断 · 离开锁定冰域',
+    combo:{ name:'霜刺齐射', dur:0.7, n:8, spd:210, kind:'fan' } },
+  clock:     { name:'时间回溯', dur:1.4,  cd:10.0, hint:'不可打断 · 蓄势待破绽，勿硬拼',
+    combo:{ name:'时滞加速', dur:0.6, n:0, spd:0, kind:'haste' } },
+  hydra:     { name:'万相再生', dur:1.45, cd:9.5,  hint:'不可打断 · 优先清新生小怪，待破绽爆发',
+    combo:{ name:'万相毒环', dur:0.8, n:9, spd:175, kind:'ring' } },
 };
 const BOSS_CAST_RECOVERY = 1.5;
 // 读条期间伤害减免：前中期减半 → 中后期 75% → 25 层起完全免疫
@@ -3053,7 +3112,7 @@ function startBossCast(e) {
   // 后期读条略收紧，但保底 1.15s 可读窗口
   const dur = Math.max(1.15, cfg.dur * (G.room >= 25 ? .85 : 1));
   e.castName = cfg.name; e.castDur = dur; e.castTimer = dur;
-  e.castCd = cfg.cd * (e.phase >= 3 ? .88 : 1);
+  e.castCd = cfg.cd * (e.phase >= 3 ? .88 : 1) * (e.enraged ? .72 : 1);
   e.castTarget = { x:p.x, y:p.y };
   e.castRecovery = 0;
   showToast(`${e.name} · ${cfg.name}｜${cfg.hint}`);
@@ -3142,15 +3201,106 @@ function resolveBossCast(e) {
       for (let i = 0; i < 2; i++) spawnRoomSummon('swarmlet', e.x + rand(-34, 34), e.y + rand(-34, 34));
       break;
   }
+  // v0.7 连招：主技能释放后短暂喘息，立即进入第二段短读条，形成压迫节奏
+  if (cfg.combo) {
+    e.comboInfo = cfg.combo;
+    e.comboTimer = 0.42;
+    e.castRecovery = 0; // 连招期间不进入破绽，第二段放完才给
+  } else {
+    scheduleChaseDash(e); // 无连招的 Boss 释放主技能后直接扑击
+  }
+}
+// v0.7 第二段连招：0.6–0.8s 短读条（同样霸体+减伤），释放后进入破绽
+function startComboCast(e) {
+  const cb = e.comboInfo, p = G.player;
+  if (!cb) return;
+  const dur = Math.max(0.6, cb.dur * (G.room >= 25 ? .85 : 1) * (e.enraged ? .9 : 1));
+  e.castName = cb.name; e.castDur = dur; e.castTimer = dur;
+  e.castTarget = { x:p.x, y:p.y };
+  e.comboInfo = null;
+  sfx('boss');
+}
+function resolveComboCast(e) {
+  const p = G.player, tgt = e.castTarget || { x:p.x, y:p.y };
+  const info = BOSS_CASTS[e.bossType] && BOSS_CASTS[e.bossType].combo;
+  e.castTimer = 0; e.castDur = 0; e.castName = ''; e.castTarget = null;
+  e.castRecovery = BOSS_CAST_RECOVERY;
+  scheduleChaseDash(e); // 连招放完后 Boss 扑击收尾
+  if (!info) return;
+  screenFlash(.22, e.color); G.shake = Math.max(G.shake, 7);
+  spawnRing(e.x, e.y, 44, e.color, .35, 3);
+  const base = Math.atan2(p.y - e.y, p.x - e.x), dmg = e.damage || 1;
+  const kind = info.kind, n = info.n, spd = info.spd * (e.enraged ? 1.12 : 1);
+  if (kind === 'ring') {
+    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2 + G.time;
+      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:4, fromPlayer:false, life:4.5, color:e.color, dmg }); }
+  } else if (kind === 'fan') {
+    for (let i = 0; i < n; i++) { const a = base + (i - (n-1)/2) * .22;
+      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:4, fromPlayer:false, life:4, color:e.color, dmg }); }
+  } else if (kind === 'spiral') {
+    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2;
+      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:3.5, fromPlayer:false, life:4.5, color:'#cc88ff', dmg }); }
+  } else if (kind === 'homing') {
+    for (let i = 0; i < n; i++) { const a = base + (i - (n-1)/2) * .6;
+      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:4, fromPlayer:false, life:5, color:'#aa66ff', dmg, homing:true, turnRate:1.1 }); }
+  } else if (kind === 'aimed') {
+    for (let i = 0; i < n; i++) { const a = base + (i - (n-1)/2) * .16;
+      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:4, fromPlayer:false, life:3.6, color:'#8866ff', dmg }); }
+  } else if (kind === 'haste') {
+    e.hasteTimer = 2.4;
+    showToast('时滞加速 · 弹幕变快');
+  }
+}
+// v0.7 追击冲刺：阶段 2 起或狂暴时，技能读条结束后 Boss 向玩家锁定点扑击
+function scheduleChaseDash(e) {
+  if (e.phase < 2 && !e.enraged) return;
+  if (e.chaseDash) return;
+  const p = G.player;
+  const d = dist(e.x, e.y, p.x, p.y);
+  if (d < 90) return; // 贴身时不扑
+  e.chaseDash = { tx:clamp(p.x, OX + 40, OX + ROOM_W * S - 40), ty:clamp(p.y, OY + 36, OY + ROOM_H * S - 36), tel:.5, dashing:0 };
+}
+function updateBossChase(e, dt) {
+  const cd = e.chaseDash;
+  if (!cd) return false;
+  if (cd.tel > 0) {
+    cd.tel -= dt;
+    if (cd.tel <= 0) { cd.dashing = .55; sfx('boom'); }
+    return true;
+  }
+  if (cd.dashing > 0) {
+    cd.dashing -= dt;
+    const dx = cd.tx - e.x, dy = cd.ty - e.y, d = Math.hypot(dx, dy) || 1;
+    const step = 430 * dt;
+    const nx = e.x + dx / d * Math.min(step, d), ny = e.y + dy / d * Math.min(step, d);
+    if (!circleHitsWall(nx, ny, e.r)) {
+      e.x = nx; e.y = ny;
+      if (Math.random() < dt * 30) spawnParticles(e.x, e.y, 1, e.color, 'ember');
+    }
+    const p = G.player;
+    if (dist(e.x, e.y, p.x, p.y) < e.r + p.r + 2) { hitPlayer(2, e); cd.dashing = 0; }
+    if (cd.dashing <= 0 || d < 12) e.chaseDash = null;
+    return true;
+  }
+  e.chaseDash = null;
+  return false;
 }
 function updateBossCast(e, dt) {
   if (!BOSS_CASTS[e.bossType]) return false;
+  // v0.7 追击冲刺优先级最高（阶段 2+/狂暴，技能释放后的扑击）
+  if (e.chaseDash && updateBossChase(e, dt)) return e.castTimer > 0;
+  // v0.7 连招间隔：主技能放完后的短暂喘息，随即进入第二段短读条
+  if (e.comboTimer > 0) {
+    e.comboTimer -= dt;
+    if (e.comboTimer <= 0) startComboCast(e);
+    return true;
+  }
   if (e.castRecovery > 0) e.castRecovery = Math.max(0, e.castRecovery - dt);
   if (e.castTimer > 0) {
     e.castTimer -= dt;
     // 霸体读条：不可打断，缓慢逼近保持压迫；技能落点已锁定，靠走位与冲刺无敌帧应对
     bossApproach(e, dt, getEnemySpeedMult(), 70, 26);
-    if (e.castTimer <= 0) resolveBossCast(e);
+    if (e.castTimer <= 0) { if (e.comboInfo) resolveComboCast(e); else resolveBossCast(e); }
     return e.castTimer > 0;
   }
   e.castCd = (e.castCd || 0) - dt;
@@ -3205,7 +3355,18 @@ function updateBoss(e, dt) {
     return;
   }
   if (updateBossCast(e, dt)) return; // 读条/硬直期间暂停普通弹幕，保证机制可读
-  const spd=getEnemySpeedMult()*(e.enraged?1.35:1)*(G.nightDomain?.72:1), atk=getEnemyAttackRateMult();
+  // v0.7 低血狂暴：阶段 2 起血量 <30% 进入狂暴（借鉴 Shattered PD「超载」：移速提升 + 技能加速 + 威压演出）
+  if (!e.enraged && e.phase >= 2 && e.hp > 0 && e.hp < e.maxHp * .3 && e.transition <= 0) {
+    e.enraged = true;
+    e.castCd = Math.min(e.castCd || 0, 3.2);
+    screenFlash(.35, '#ff2244'); G.shake = Math.max(G.shake, 14);
+    spawnRing(e.x, e.y, 96, '#ff2244', .7, 4);
+    spawnParticles(e.x, e.y, 26, '#ff2244', 'shard');
+    sfx('boss');
+    showToast(`⚠ ${e.name} 狂暴！弹幕加速，压迫升级`);
+  }
+  if (e.hasteTimer > 0) e.hasteTimer -= dt;
+  const spd=getEnemySpeedMult()*(e.enraged?1.35:1)*(G.nightDomain?.72:1), atk=getEnemyAttackRateMult()*(e.enraged?.8:1)*(e.hasteTimer>0?.8:1);
   const fn=BOSS_AI[e.bossType]; if (fn) fn(e,dt,spd,atk);
 }
 function bossApproach(e,dt,spd,keep,speed) {
@@ -3516,6 +3677,13 @@ function killEnemy(e) {
   if (e.isBoss) {
     if (e.__rec) { e.__rec.cleared = true; e.__rec.ttk = Math.max(0, G.time - e.__rec.start); }
     if (G.curBoss === e.__rec) G.curBoss = null;
+    // v0.7 死亡演出：慢动作 hit-stop + 连环殉爆 + 白闪，给 Boss「陨落」的分量
+    G.hitStop = Math.max(G.hitStop, 0.55);
+    G.deathBlasts = [
+      { x:e.x, y:e.y, delay:0.12 }, { x:e.x + rand(-26,26), y:e.y + rand(-26,26), delay:0.30 },
+      { x:e.x + rand(-34,34), y:e.y + rand(-34,34), delay:0.52 }, { x:e.x + rand(-42,42), y:e.y + rand(-42,42), delay:0.74 },
+    ];
+    G.deathBlastColor = e.color;
     screenFlash(.9,'#ffffff'); G.shake=18; G.hazards=[]; G.nightDomain=false; G.gravitySource=null;
     showToast(`${e.name} 已陨落`);
   }
@@ -3574,6 +3742,9 @@ function hitPlayer(dmg, source) {
     }
   } else {
     p.hp-=dmg; gainPath('takeHit',1); p.invuln=BAL.enemyContactInvuln; G.shake=8; G.stats.dmgTaken+=dmg; addUltCharge(5);
+    // v0.7 hit-stop：受击瞬间 0.09s 时间冻结（借鉴 SpaceHuggers 打击反馈），只对实际掉血生效
+    G.hitStop = Math.max(G.hitStop, 0.09);
+    G.shake = Math.max(G.shake, 10);
     spawnParticles(p.x,p.y,12,'#ff6666','spark'); screenFlash(.2,'#ff4444'); sfx('hurt');
     if (AL('berserk')) p.rageTimer=4;
     if (SPF('bloodrite') && G.roomHeals<BAL.healPerRoom && !G.bloodriteUsed) {
@@ -3807,6 +3978,19 @@ function update(dt) {
       const f=G.slowFactor>1?G.slowFactor:(AL('slowmo')?(0.35-AL('slowmo')*.05):.35);
       gd=dt*f;
     }
+    // v0.7 hit-stop：玩家受击瞬间时间冻结，强化打击反馈（Boss 死亡慢动作也复用此通道）
+    if (G.hitStop > 0) { G.hitStop -= dt; if (G.hitStop > 0) gd = dt * 0.22; }
+    // v0.7 威压氛围：Boss 在场时暗角渐紧 + 心跳低音（狂暴时更快）
+    const bossAlive = G.enemies.some(e => e.isBoss && !e.dead);
+    G.bossPressure = bossAlive ? Math.min(1, G.bossPressure + dt * .8) : Math.max(0, G.bossPressure - dt * 1.6);
+    if (bossAlive) {
+      const boss = G.enemies.find(e => e.isBoss && !e.dead);
+      G.heartTimer -= dt;
+      if (G.heartTimer <= 0) {
+        G.heartTimer = boss && boss.enraged ? .55 : .82;
+        sfx('heart');
+      }
+    }
     updatePlayer(gd);
     updateClassEffects(gd);
     updateEnemies(gd);
@@ -3878,7 +4062,7 @@ function generateRoom(roomNum) {
   if (heal>0&&G.roomHeals<healCap) { const h=Math.min(heal,healCap-G.roomHeals); p.hp=Math.min(p.maxHp,p.hp+h); G.roomHeals+=h; }
   if (AL('lifebloom')>=3) addShield(1);
   if (hasCurse('doom')&&p.hp>1) { p.hp--; spawnParticles(p.x,p.y,8,'#ff5555'); }
-  if (roomNum%5===0) { spawnBoss(roomNum); G.state='bossIntro'; G.bossIntroTimer=1.4; screenFlash(.7,'#ff2244'); sfx('boss'); }
+  if (roomNum%5===0) { spawnBoss(roomNum); G.state='bossIntro'; G.bossIntroTimer=1.8; screenFlash(.7,'#ff2244'); G.hitStop=0; sfx('boss'); }
   else { spawnEnemiesForRoom(roomNum); G.state='play'; }
 }
 
@@ -4390,9 +4574,14 @@ function drawUI() {
     ctx.fillStyle=g; roundRect(bx+1,by+1,Math.max(0,(bw-2)*ratio),bh-2,5,ctx.fillStyle);
     P(bx+1,by+1,Math.max(0,(bw-2)*ratio),3,'rgba(255,255,255,.22)');
     for(const q of [.33,.66]) { P(bx+bw*q,by,1,bh,'rgba(255,255,255,.55)'); }
-    textGlow(`${boss.name}  ${boss.hp}/${boss.maxHp}   P${boss.phase}`,CW/2,by+10,'bold 10px monospace','#ffffff','center');
+    textGlow(`${boss.name}  ${boss.hp}/${boss.maxHp}   P${boss.phase}${boss.enraged ? '  ⚠ 狂暴' : ''}   ${boss.chaseDash ? '⚡ 扑击' : ''}`,
+      CW/2, by+10, 'bold 10px monospace', boss.enraged ? '#ff8899' : '#ffffff', 'center');
     const cfg=BOSS_MAP[boss.bossType];
     if (cfg) textGlow(cfg.phases[boss.phase-1],CW/2,by+26,'9px monospace',boss.color,'center');
+    if (boss.enraged) { // 狂暴：血条燃烧边缘
+      ctx.save(); ctx.strokeStyle = `rgba(255,40,50,${(.45 + Math.sin(G.time * 8) * .3).toFixed(3)})`;
+      ctx.lineWidth = 2.5; ctx.strokeRect(bx - 3, by - 3, bw + 6, bh + 6); ctx.restore();
+    }
     // 霸体读条 / 破绽窗：统一放在顶部血条下方，保证任何位置都清晰可读
     if (boss.castTimer > 0 && boss.castDur > 0) {
       const prog = clamp(1 - boss.castTimer / boss.castDur, 0, 1);
@@ -4485,19 +4674,38 @@ function renderTitle() {
   ctx.textAlign='left';
 }
 function renderBossIntro() {
-  const t=G.time;
+  const t=G.time, prog = clamp(1 - G.bossIntroTimer / 1.8, 0, 1); // 登场进度 0→1
   ctx.fillStyle='rgba(4,4,12,.5)'; ctx.fillRect(0,0,CW,CH);
   const boss=G.enemies.find(e=>e.isBoss);
+  // v0.7 登场三连冲击环：随进度依次炸开，压迫感递进
+  for (let i = 0; i < 3; i++) {
+    const stage = prog * 3 - i * 0.75;
+    if (stage > 0 && stage < 1) {
+      const rr = 30 + stage * 220, a = (1 - stage) * .55;
+      ctx.strokeStyle = `rgba(255,40,60,${a.toFixed(3)})`; ctx.lineWidth = 5 - stage * 3.5;
+      ctx.beginPath(); ctx.arc(CW/2, CH/2 + 70, rr, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+  // 暗角脉冲
+  const vp = .32 + Math.sin(prog * Math.PI) * .22;
+  const g = ctx.createRadialGradient(CW/2, CH/2, CH*.34, CW/2, CH/2, CH*.85);
+  g.addColorStop(0, 'rgba(120,0,16,0)'); g.addColorStop(1, `rgba(120,0,16,${(vp*.8).toFixed(3)})`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, CW, CH);
   if (boss) drawGlow(CW/2,CH/2,110,boss.color,.3);
   ctx.textAlign='center';
   const flick=Math.floor(t*10)%2===0;
   if (flick) { ctx.shadowColor='#ff2244'; ctx.shadowBlur=24; ctx.fillStyle='#ff4466'; ctx.font='bold 46px monospace';
     ctx.fillText('B O S S',CW/2,CH/2-16); ctx.shadowBlur=0; }
   if (boss) {
-    textGlow(boss.name,CW/2,CH/2+16,'bold 20px monospace',boss.color,'center',12);
+    // Boss 名字随进度从 0.3 倍弹到 1 倍
+    const sc = .3 + Math.min(1, prog * 2.2) * .7 + Math.sin(t * 6) * .02;
+    ctx.save(); ctx.translate(CW/2, CH/2+16); ctx.scale(sc, sc);
+    textGlow(boss.name, 0, 0, 'bold 20px monospace', boss.color, 'center', 12);
+    ctx.restore();
     const cfg=BOSS_MAP[boss.bossType];
     if (cfg) textGlow('「'+cfg.intro.replace(/[「」]/g,'')+'」',CW/2,CH/2+38,'11px monospace','#b9c6dc','center');
     textGlow('三阶段 · '+cfg.phases.join(' / '),CW/2,CH/2+56,'9px monospace','#7a89a8','center');
+    if (prog > .55) textGlow('⚠ 它是不可打断的 · 读条期间减伤，25 层后免疫', CW/2, CH/2+76, '9px monospace', '#ffb0a0', 'center');
   }
   ctx.textAlign='left';
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""v0.6 QA：Boss 霸体读条（不可打断/分层减伤与免疫/落点锁定/破绽窗）与高层收敛。"""
+"""v0.7 QA：Boss 霸体读条 + 连招第二段 + 追击扑击 + 低血狂暴 + hit-stop + 死亡演出 + 高层收敛。"""
 import argparse, asyncio, json, pathlib, sys
 from playwright.async_api import async_playwright
 
@@ -10,8 +10,9 @@ JS = r"""
   const out = {};
   SIM_MODE = true; INPUT_OVERRIDE = null;
   out.castCoverage = BOSSES.every(b => BOSS_CASTS[b.type] && BOSS_CASTS[b.type].name && BOSS_CASTS[b.type].dur > 0);
+  out.comboCoverage = BOSSES.every(b => { const c = BOSS_CASTS[b.type]; return c.combo && c.combo.name && c.combo.dur > 0 && c.combo.dur < c.dur; });
 
-  // 1) 9 位 Boss 读条可启动、不可打断、可释放，含分层减伤/免疫
+  // 1) 9 位 Boss：主读条霸体减伤 → 不可打断 → 主技能 → 连招喘息 → 第二段短读条 → 破绽窗
   const casts = {};
   for (let i = 0; i < BOSSES.length; i++) {
     const b = BOSSES[i], room = (i + 1) * 5;
@@ -20,10 +21,8 @@ JS = r"""
     if (!boss) { casts[b.type] = { error: 'boss not spawned' }; continue; }
     boss.entering = false; boss.transition = 0; boss.hidden = false; boss.invuln = false;
     boss.abyssWindow = 0; boss.castCd = 0; boss.castRecovery = 0; boss.shieldHp = 0;
-    // 深渊小怪在场时 Boss 无敌，先清场以隔离读条减伤（abyssWindow 保持 0 以允许读条）
     for (const m of G.enemies) if (m.type === 'minion' && !m.isAlly) m.dead = true;
     boss.abyssWindow = 0;
-    // 探测伤害取远低于单次上限，避免 bossHitRatio 截断掩盖倍率
     const probe = Math.max(4, Math.min(8, Math.floor(Math.ceil(boss.maxHp * BAL.bossHitRatio) / 4)));
     startBossCast(boss);
     const started = boss.castTimer > 0 && boss.castName === BOSS_CASTS[b.type].name;
@@ -33,21 +32,24 @@ JS = r"""
     const taken = hp0 - boss.hp;
     const expected = Math.round(probe * (1 - drDuring));
     const drOk = drDuring >= 1 ? taken === 0 : Math.abs(taken - expected) <= 1;
-    // 冲刺与硬控均不能打断
     damageEnemy(boss, probe, false, 'dash');
     ultControl(boss, 1, 2);
     const unbreakable = boss.castTimer > 0 && boss.castName === BOSS_CASTS[b.type].name;
     resolveBossCast(boss);
+    const comboScheduled = boss.comboTimer > 0 && boss.comboInfo === BOSS_CASTS[b.type].combo;
+    updateBossCast(boss, 0.5);
+    const comboStarted = boss.castTimer > 0 && boss.castName === BOSS_CASTS[b.type].combo.name;
+    const comboDr = bossCastDR(boss);
+    resolveComboCast(boss);
     const resolved = boss.castTimer === 0 && boss.castName === '' && boss.castRecovery > 0;
-    // 释放后破绽：同等伤害应高于常态
     boss.shieldHp = 0; boss.invuln = false;
     const hp1 = boss.hp;
     damageEnemy(boss, probe, false, 'other');
     const recoveryTaken = hp1 - boss.hp;
     const recoveryExpected = Math.round(probe * 1.25);
     const recoveryOk = Math.abs(recoveryTaken - recoveryExpected) <= 1;
-    casts[b.type] = { room, probe, started, drDuring, taken, expected, drOk,
-                      unbreakable, resolved, recoveryTaken, recoveryExpected, recoveryOk };
+    casts[b.type] = { room, started, drDuring, drOk, unbreakable, comboScheduled, comboStarted,
+                      comboDr, resolved, recoveryOk };
   }
   out.casts = casts;
 
@@ -72,7 +74,64 @@ JS = r"""
   out.lockedTarget = { ok: !!fire && Math.abs(fire.x - tx) < 1 && Math.abs(fire.y - ty) < 1,
                        locked: [tx, ty], actual: fire ? [fire.x, fire.y] : null };
 
-  // 4) 高层召唤上限
+  // 4) 追击扑击：阶段 1 不扑、阶段 2 调度预警 → 预警结束进入冲刺并位移（清空内部格子保证直线通路）
+  startGame(5555); G.room = 4; generateRoom(5);
+  for (let gy = 1; gy < G.grid.length - 1; gy++)
+    for (let gx = 1; gx < G.grid[gy].length - 1; gx++)
+      if (G.grid[gy][gx] !== 0) G.grid[gy][gx] = 0;
+  const vb = G.enemies.find(e => e.isBoss);
+  vb.entering = false; vb.transition = 0; vb.invuln = false; vb.hidden = false;
+  vb.castCd = 99; vb.phase = 1; vb.comboInfo = null; vb.comboTimer = 0; vb.castRecovery = 0;
+  const px0 = G.player.x, py0 = G.player.y;
+  scheduleChaseDash(vb);
+  const chasePhase1 = vb.chaseDash === null;
+  vb.phase = 2; vb.x = clamp(px0 + 210, OX + 60, OX + ROOM_W * S - 60); vb.y = py0;
+  scheduleChaseDash(vb);
+  const chasePhase2 = !!vb.chaseDash && vb.chaseDash.tel > 0 && vb.chaseDash.dashing === 0;
+  const xBefore = vb.x;
+  for (let i = 0; i < 45 && vb.chaseDash; i++) updateBossChase(vb, 0.016);
+  const chaseMoved = Math.abs(vb.x - xBefore) > 10;
+  vb.chaseDash = null;
+  out.chase = { chasePhase1, chasePhase2, chaseMoved, ok: chasePhase1 && chasePhase2 && chaseMoved };
+
+  // 5) 低血狂暴：阶段 2 血量 <30% 先触发阶段转换，转换后狂暴生效并收紧读条冷却
+  startGame(6666); G.room = 14; generateRoom(15);
+  const eb = G.enemies.find(e => e.isBoss);
+  eb.entering = false; eb.invuln = false; eb.hidden = false;
+  eb.phase = 2; eb.castCd = 8; eb.castTimer = 0; eb.shieldHp = 0;
+  eb.hp = Math.ceil(eb.maxHp * .25);
+  updateBoss(eb, 0.016); // 阶段转换优先：want=3 > phase=2
+  const transitioned = eb.phase === 3;
+  eb.transition = 0; eb.invuln = false; eb.castCd = 8;
+  updateBoss(eb, 0.016); // 转换完成后触发狂暴
+  const enraged = eb.enraged === true && eb.castCd <= 3.2;
+  out.enrage = { transitioned, enraged, castCd: eb.castCd, ok: transitioned && enraged };
+
+  // 6) hit-stop：实际掉血触发时间冻结，无敌帧/护盾不触发
+  startGame(99991);
+  const hp = G.player;
+  hp.shieldCharges = 0; hp.invuln = 0; hp.dashTimer = 0;
+  const hpv0 = hp.hp;
+  hitPlayer(1, null);
+  const hsHit = G.hitStop > 0 && hp.hp < hpv0;
+  const hsMark = G.hitStop;
+  hp.invuln = 0;
+  hitPlayer(1, null);
+  const hsInvuln = G.hitStop === hsMark && hp.invuln > 0; // 无敌帧挡下
+  hp.invuln = 0; hp.shieldCharges = 2;
+  hitPlayer(1, null);
+  const hsShield = G.hitStop === hsMark && hp.shieldCharges === 1;
+  out.hitStop = { hsHit, hsInvuln, hsShield, ok: hsHit && hsInvuln && hsShield };
+
+  // 7) Boss 死亡演出：hit-stop + 连环殉爆调度
+  startGame(12321); G.room = 4; generateRoom(5);
+  const db = G.enemies.find(e => e.isBoss);
+  db.invuln = false; db.hidden = false; db.shieldHp = 0; db.hp = 1;
+  damageEnemy(db, 10, false, 'other');
+  const deathFx = db.dead && G.deathBlasts && G.deathBlasts.length === 4 && G.hitStop >= 0.4;
+  out.deathFx = { ok: deathFx };
+
+  // 8) 高层召唤上限
   startGame(8888); G.room = 28; generateRoom(29);
   for (const e of G.enemies.slice()) if (SUMMON_TYPES.has(e.type)) e.dead = true;
   let spawned = 0;
@@ -80,7 +139,7 @@ JS = r"""
   out.summonCap = { cap: ROOM_SUMMON_CAP, count: roomSummonCount(), attempts: spawned,
                     ok: roomSummonCount() === ROOM_SUMMON_CAP && spawned === ROOM_SUMMON_CAP };
 
-  // 5) 治疗随层数衰减 + 次数上限
+  // 9) 治疗随层数衰减 + 次数上限
   startGame(9999);
   const hLow = spawnEnemy('healer', 5), hHigh = spawnEnemy('healer', 30);
   out.healDecay = { lowHeals: hLow.healsLeft, highHeals: hHigh.healsLeft, ok: hHigh.healsLeft < hLow.healsLeft };
@@ -106,9 +165,12 @@ async def main():
         await b.close()
     r["pageErrors"] = errs
     print(json.dumps(r, ensure_ascii=False, indent=1))
-    ok = (r["castCoverage"] and r["abyssClearNoInterrupt"] and r["lockedTarget"]["ok"]
-          and r["summonCap"]["ok"] and r["healDecay"]["ok"] and not errs
+    ok = (r["castCoverage"] and r["comboCoverage"] and r["abyssClearNoInterrupt"]
+          and r["lockedTarget"]["ok"] and r["chase"]["ok"] and r["enrage"]["ok"]
+          and r["hitStop"]["ok"] and r["deathFx"]["ok"] and r["summonCap"]["ok"]
+          and r["healDecay"]["ok"] and not errs
           and all(v.get("started") and v.get("drOk") and v.get("unbreakable")
+                  and v.get("comboScheduled") and v.get("comboStarted")
                   and v.get("resolved") and v.get("recoveryOk")
                   for v in r["casts"].values()))
     print("PASS" if ok else "FAIL")
