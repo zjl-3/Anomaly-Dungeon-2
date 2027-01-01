@@ -1,6 +1,6 @@
 # Anomaly-Dungeon-2 · 异象地牢·万象纪元
 
-单文件 HTML 游戏原型预览版仓库。直接打开 [index.html](index.html) 即可体验（无服务器、无外部依赖、支持桌面与移动端）。
+单文件 HTML 游戏原型预览版仓库。直接打开 [index.html](index.html) 即可体验（无服务器、无外部依赖、支持桌面与移动端），或访问 GitHub Pages：**https://zjl-3.github.io/Anomaly-Dungeon-2/**
 
 ## 最新预览版：v0.4
 
@@ -14,16 +14,31 @@
 - 移动端：横屏；左半屏摇杆 ｜ 右半屏点击/「冲」冲刺 ｜「大」大招
 - 复现：`?seed=12345` 锁定种子；`?autotest&n=12` 自动开局
 
-详见 [预览版说明](docs/预览版说明.md)。
+## 文档导航（给同事接手用）
+
+| 文档 | 内容 |
+|---|---|
+| [预览版说明](docs/预览版说明.md) | v0.4 操作、大招表、buff 对齐要点、210 局数据、已知限制 |
+| [改动记录 CHANGELOG](docs/CHANGELOG.md) | 每轮改进的动机、改动、验证与遗留，含完整版本时间线 |
+| [设计决策与问题复盘](docs/设计决策与问题复盘.md) | 为什么这么设计、根因复盘（图腾 P0、无名者软锁、深渊小怪上限、大招定位矩阵、确定性红线） |
+| [验证与数据基线](docs/验证与数据基线.md) | 模拟口径、各版本数据对比、QA 清单与复跑命令 |
+| [开发指南](docs/开发指南.md) | 代码地图、标签系统、新增异象/大招/Boss 技能流程、提交前清单 |
+
+**复现与回归脚本**（`pip install playwright && playwright install chromium`）：
+
+```bash
+python3 tools/run_batch.py --runs 30 --base-seed 1000 --max-room 30 --max-sec 1200 --out results.json
+python3 tools/qa_v04.py
+python3 tools/verify_fixes.py
+```
 
 ## 版本记录
 
 | 版本 | 内容 |
 |---|---|
+| v0.4-docs | 迭代文档与验证脚本入库，明确协作与同步约定 |
 | v0.4 | 大招按职业定位重构；80 处 buff 文案与实现对齐；图腾 P0 修复；210 局模拟验证 |
-| v0.3 | 7 职业主动大招、第 5 层 Boss 换无名者、P0/P1 修复、BFS bot 基线 |
-| v0.2 | 种子 RNG、固定步长、输入录制回放、批量模拟、无名者暗影化身与深渊小怪上限修复 |
-
-## GitHub Pages
-
-启用 Pages 后可直接访问 `https://zjl-3.github.io/Anomaly-Dungeon-2/` 体验 `index.html`。
+| v0.3 | 7 职业主动大招首版、第 5 层 Boss 换无名者、UI/移动端适配 |
+| 第 0 步 | 仅升级模拟 bot（BFS 寻路 + 反转适配），建立可信基线 |
+| v0.2 | P0 无名者暗影化身软锁、P1 深渊之主小怪上限、首轮平衡 |
+| v0.1 | 种子 RNG、固定 60Hz、输入录制回放、批量模拟 |
