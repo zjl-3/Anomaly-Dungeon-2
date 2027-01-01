@@ -32,6 +32,7 @@
 | [设计决策与问题复盘](docs/设计决策与问题复盘.md) | 为什么这么设计、根因复盘（图腾 P0、无名者软锁、深渊小怪上限、大招定位矩阵、确定性红线） |
 | [验证与数据基线](docs/验证与数据基线.md) | 模拟口径、各版本数据对比、QA 清单与复跑命令 |
 | [开发指南](docs/开发指南.md) | 代码地图、标签系统、新增异象/大招/Boss 技能流程、提交前清单 |
+| **[Pixel 学习知识库](docs/pixel-learn/README.md)** | 面向 AI 协作者：Pixel Dungeon 生态设计模式、像素引擎/渲染规范、美术规范与资源站、高星开源肉鸽清单 |
 
 **复现与回归脚本**（`pip install playwright && playwright install chromium`）：
 
