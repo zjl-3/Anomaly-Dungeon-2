@@ -217,7 +217,7 @@
   #dead-actions .actions { margin-top: 0; }
 
   #toast {
-    position: absolute; left: 50%; top: 16%; transform: translate(-50%, -14px);
+    position: absolute; left: 50%; top: 26%; transform: translate(-50%, -14px);
     z-index: 120; pointer-events: none; opacity: 0;
     padding: 9px 20px; border-radius: 30px; white-space: nowrap;
     background: linear-gradient(100deg, rgba(40,30,12,.94), rgba(70,45,12,.94));
@@ -1703,18 +1703,34 @@ function drawBossArt(e) {
   if (e.enraged) { ctx.strokeStyle='rgba(255,60,60,.85)'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(x,y,R+20+Math.sin(t*10)*2,0,Math.PI*2); ctx.stroke(); }
   if (e.castTimer > 0 && e.castDur > 0) {
     const prog = clamp(1 - e.castTimer / e.castDur, 0, 1);
-    const bw = 76, bx = x - bw / 2, by = y - R - 30;
-    ctx.fillStyle = 'rgba(8,12,24,.85)'; ctx.fillRect(bx - 2, by - 2, bw + 4, 10);
-    ctx.fillStyle = '#ffe9a8'; ctx.fillRect(bx, by, bw * prog, 6);
-    ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1; ctx.strokeRect(bx - 2, by - 2, bw + 4, 10);
-    ctx.fillStyle = '#fff2c0'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(e.castName + ' · 冲刺打断', x, by - 6);
-    ctx.strokeStyle = rgba('#ffe9a8', .35 + .5 * prog); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(x, y, R + 26 * (1 - prog * .55), 0, Math.PI * 2); ctx.stroke();
+    const immune = bossCastDR(e) >= 1;
+    // 落点预警：读条开始时锁定，玩家靠走位/冲刺无敌帧规避
+    const tg = e.castTarget;
+    if (tg && (e.bossType === 'chaos' || e.bossType === 'frostking' || e.bossType === 'void')) {
+      const rr = e.bossType === 'void' ? 56 : 46;
+      ctx.strokeStyle = rgba('#ff5c5c', .35 + .45 * prog); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(tg.x, tg.y, rr * (1.25 - .25 * prog), 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = rgba('#ff5c5c', .06 + .12 * prog);
+      ctx.beginPath(); ctx.arc(tg.x, tg.y, rr, 0, Math.PI * 2); ctx.fill();
+    } else if (tg && e.bossType === 'ember') {
+      const dx = tg.x - e.x, dy = tg.y - e.y;
+      ctx.strokeStyle = rgba('#ff7733', .25 + .5 * prog); ctx.lineWidth = 2;
+      for (let i = 1; i <= 3; i++) {
+        const hx = clamp(e.x + dx * (i / 3), OX + 45, OX + ROOM_W * S - 45);
+        const hy = clamp(e.y + dy * (i / 3), OY + 40, OY + ROOM_H * S - 40);
+        ctx.beginPath(); ctx.arc(hx, hy, 30 * (1.2 - .2 * prog), 0, Math.PI * 2); ctx.stroke();
+      }
+    } else if (tg && (e.bossType === 'night' || e.bossType === 'nameless')) {
+      ctx.strokeStyle = rgba('#ffe9a8', .25 + .45 * prog); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(tg.x, tg.y, 26 * (1.3 - .3 * prog), 0, Math.PI * 2); ctx.stroke();
+    }
+    // 威压环（技能名与减伤条统一绘制在顶部 Boss 血条下方，避免遮挡）
+    ctx.strokeStyle = rgba(immune ? '#ff3b3b' : '#ffb347', .25 + .55 * prog); ctx.lineWidth = immune ? 4 : 3;
+    ctx.beginPath(); ctx.arc(x, y, R + 32 * (1 - prog * .6), 0, Math.PI * 2); ctx.stroke();
   }
-  if (e.stunTimer > 0) {
-    ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('打断! 硬直', x, y - R - 14);
+  if (e.castRecovery > 0) {
+    ctx.strokeStyle = rgba('#a8ffea', .5); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, R + 10, 0, Math.PI * 2); ctx.stroke();
   }
 }
 // ============================================================
@@ -2522,8 +2538,7 @@ function clearBulletsAround(x, y, r) {
 function ultControl(e, freezeDur, slowDur) {
   if (!e || e.isAlly || e.dead) return;
   if (e.isBoss) {
-    e.slowTimer = Math.max(e.slowTimer || 0, slowDur || 2);
-    if (e.castTimer > 0) interruptBossCast(e); // 控制型大招同样可打断读条
+    e.slowTimer = Math.max(e.slowTimer || 0, slowDur || 2); // 读条为霸体，硬控不打断，仅挂减速
   }
   else { e.freezeTimer = Math.max(e.freezeTimer || 0, freezeDur); e.slowTimer = Math.max(e.slowTimer || 0, freezeDur); }
 }
@@ -2965,7 +2980,7 @@ function spawnBoss(roomNum) {
     invuln:false, hidden:false, shieldHp:0, enraged:false,
     vacateTimer:5, vacating:0, summonedAtHalf:false, darkPlayerId:null,
     abyssWindow:0, abyssPrevMinions:0,
-    castCd:5.5, castTimer:0, castDur:0, castName:'', stunTimer:0,
+    castCd:5.5, castTimer:0, castDur:0, castName:'', castTarget:null, castRecovery:0,
     transition:0, phaseName:'', slowTimer:0, freezeTimer:0, burnTimer:0, vulnTimer:0, burnTick:0 };
   if (cfg.type==='abyss') { e.invuln=true; for(let i=0;i<2;i++) spawnAbyssMinion(roomNum); }
   if (cfg.type==='chaos') e.shieldHp=5+lv;
@@ -3008,43 +3023,47 @@ function spawnDarkPlayer(roomNum) {
   G.enemies.push(e); return e;
 }
 // ============================================================
-//  Boss 非弹幕读条技能（v0.5）：可读预警 + 冲刺/控制打断 + 硬直奖励
+//  Boss 非弹幕读条技能（v0.6）：霸体不可打断 + 分层减伤/免疫 + 落点锁定 + 破绽窗
 // ============================================================
 const BOSS_CASTS = {
-  nameless:  { name:'镜影换位', dur:1.3,  cd:9.0,  hint:'冲刺打断 · 否则与残影换位' },
-  abyss:     { name:'深渊吞噬', dur:1.4,  cd:9.5,  hint:'清小怪或冲刺打断 · 否则吞噬小怪回血' },
-  chaos:     { name:'秩序重构', dur:1.45, cd:10.0, hint:'冲刺打断 · 否则重置护盾并落下相位场' },
-  night:     { name:'长夜降临', dur:1.45, cd:10.0, hint:'冲刺打断 · 否则夜域笼罩并瞬移背后' },
-  void:      { name:'引力坍缩', dur:1.35, cd:9.5,  hint:'冲刺打断 · 否则强拉并留下黑洞' },
-  ember:     { name:'熔岩改写', dur:1.5,  cd:9.0,  hint:'冲刺打断 · 否则铺设熔岩带' },
-  frostking: { name:'绝对零度', dur:1.45, cd:9.5,  hint:'冲刺打断 · 否则冻结脚下区域' },
-  clock:     { name:'时间回溯', dur:1.4,  cd:10.0, hint:'冲刺打断 · 否则回溯护盾并加速' },
-  hydra:     { name:'万相再生', dur:1.45, cd:9.5,  hint:'冲刺打断 · 否则召唤并回血' },
+  nameless:  { name:'镜影换位', dur:1.3,  cd:9.0,  hint:'不可打断 · 离开红圈，避免被换位贴脸' },
+  abyss:     { name:'深渊吞噬', dur:1.4,  cd:9.5,  hint:'不可打断 · 清小怪可削弱回血' },
+  chaos:     { name:'秩序重构', dur:1.45, cd:10.0, hint:'不可打断 · 离开锁定火场，待破绽爆发' },
+  night:     { name:'长夜降临', dur:1.45, cd:10.0, hint:'不可打断 · 离开锁定落点，勿被瞬移贴身' },
+  void:      { name:'引力坍缩', dur:1.35, cd:9.5,  hint:'不可打断 · 远离黑洞落点，留冲刺抗拉扯' },
+  ember:     { name:'熔岩改写', dur:1.5,  cd:9.0,  hint:'不可打断 · 侧移避开熔岩带' },
+  frostking: { name:'绝对零度', dur:1.45, cd:9.5,  hint:'不可打断 · 离开锁定冰域' },
+  clock:     { name:'时间回溯', dur:1.4,  cd:10.0, hint:'不可打断 · 蓄势待破绽，勿硬拼' },
+  hydra:     { name:'万相再生', dur:1.45, cd:9.5,  hint:'不可打断 · 优先清新生小怪，待破绽爆发' },
 };
+const BOSS_CAST_RECOVERY = 1.5;
+// 读条期间伤害减免：前中期减半 → 中后期 75% → 25 层起完全免疫
+function bossCastDR(e) {
+  if (!e || !e.isBoss || e.castTimer <= 0) return 0;
+  const room = G.room || 5;
+  if (room <= 10) return .5;
+  if (room <= 20) return .75;
+  return 1;
+}
 function startBossCast(e) {
   const cfg = BOSS_CASTS[e.bossType];
   if (!cfg || e.hidden || e.entering || e.transition > 0 || e.invuln) return;
   if (e.bossType === 'abyss' && e.abyssWindow > 0) return;
-  e.castName = cfg.name; e.castDur = cfg.dur; e.castTimer = cfg.dur;
+  const p = G.player;
+  // 后期读条略收紧，但保底 1.15s 可读窗口
+  const dur = Math.max(1.15, cfg.dur * (G.room >= 25 ? .85 : 1));
+  e.castName = cfg.name; e.castDur = dur; e.castTimer = dur;
   e.castCd = cfg.cd * (e.phase >= 3 ? .88 : 1);
+  e.castTarget = { x:p.x, y:p.y };
+  e.castRecovery = 0;
   showToast(`${e.name} · ${cfg.name}｜${cfg.hint}`);
-  spawnRing(e.x, e.y, e.r + 26, '#ffe9a8', cfg.dur, 3);
+  spawnRing(e.x, e.y, e.r + 30, '#ffe9a8', dur, 3);
   sfx('boss');
 }
-function interruptBossCast(e) {
-  if (!e || !e.castTimer) return false;
-  e.castTimer = 0; e.castDur = 0; e.castName = '';
-  e.stunTimer = 1.5;
-  e.castCd = (BOSS_CASTS[e.bossType]?.cd || 10) * .95;
-  G.shake = Math.max(G.shake, 8); screenFlash(.22, '#ffe9a8');
-  spawnRing(e.x, e.y, 56, '#ffe9a8', .4, 3);
-  spawnParticles(e.x, e.y, 14, '#ffe9a8', 'shard');
-  showToast('打断成功 · Boss 硬直 1.5s');
-  return true;
-}
 function resolveBossCast(e) {
-  const p = G.player, cfg = BOSS_CASTS[e.bossType];
-  e.castTimer = 0; e.castDur = 0; e.castName = '';
+  const p = G.player, cfg = BOSS_CASTS[e.bossType], tgt = e.castTarget || { x:p.x, y:p.y };
+  e.castTimer = 0; e.castDur = 0; e.castName = ''; e.castTarget = null;
+  e.castRecovery = BOSS_CAST_RECOVERY; // 技能结束后 1.5s 破绽期，受伤 +25%
   if (!cfg) return;
   screenFlash(.28, e.color); G.shake = Math.max(G.shake, 9);
   spawnRing(e.x, e.y, 52, e.color, .45, 3);
@@ -3052,15 +3071,15 @@ function resolveBossCast(e) {
   switch (e.bossType) {
     case 'nameless': {
       // 与场上最远的残影/分身换位；无则闪现到玩家侧后方，原位留下减速场
-      let tgt = null, best = -1;
+      let shade = null, best = -1;
       for (const o of G.enemies) {
         if (o === e || o.isBoss || o.dead) continue;
         const d = dist(e.x, e.y, o.x, o.y);
-        if (d > best) { best = d; tgt = o; }
+        if (d > best) { best = d; shade = o; }
       }
       let nx, ny;
-      if (tgt && best > 40) { nx = tgt.x; ny = tgt.y; }
-      else { const ang = rnd() * Math.PI * 2; nx = clamp(p.x + Math.cos(ang) * 100, OX + 34, OX + ROOM_W * S - 34); ny = clamp(p.y + Math.sin(ang) * 90, OY + 34, OY + ROOM_H * S - 34); }
+      if (shade && best > 40) { nx = shade.x; ny = shade.y; }
+      else { const ang = rnd() * Math.PI * 2; nx = clamp(tgt.x + Math.cos(ang) * 100, OX + 34, OX + ROOM_W * S - 34); ny = clamp(tgt.y + Math.sin(ang) * 90, OY + 34, OY + ROOM_H * S - 34); }
       if (!circleHitsWall(nx, ny, e.r)) { e.x = nx; e.y = ny; }
       G.hazards.push({ type:'rune', x:oldX, y:oldY, r:40, life:2.8, maxLife:2.8, tick:.7, dmg:hazardDmg(), slow:.4 });
       break;
@@ -3072,19 +3091,23 @@ function resolveBossCast(e) {
         e.hp = Math.min(e.maxHp, e.hp + heal);
         for (const o of G.enemies) if (o.type === 'minion' && !o.isAlly) o.damage += 1;
         showToast(`深渊吞噬 · 回复 ${heal} HP`);
+      } else {
+        // 小怪已清：不回血，但仍放一圈压迫冲击
+        spawnRing(e.x, e.y, 70, '#ff44ff', .4, 3);
+        if (dist(e.x, e.y, p.x, p.y) < 70 + p.r) hitPlayer(1, e);
       }
       break;
     }
     case 'chaos':
       e.shieldHp = Math.max(e.shieldHp, 2 + e.phase * 2);
-      G.hazards.push({ type:'fire', x:p.x, y:p.y, r:46, life:1.6, maxLife:1.6, tick:.55, dmg:hazardDmg() });
-      spawnRing(p.x, p.y, 46, '#ff8844', .5, 3);
+      G.hazards.push({ type:'fire', x:tgt.x, y:tgt.y, r:46, life:1.6, maxLife:1.6, tick:.55, dmg:hazardDmg() });
+      spawnRing(tgt.x, tgt.y, 46, '#ff8844', .5, 3);
       break;
     case 'night': {
       G.nightDomain = true;
-      const ang = Math.atan2(p.y - e.y, p.x - e.x);
-      const nx = clamp(p.x + Math.cos(ang) * 95, OX + 34, OX + ROOM_W * S - 34);
-      const ny = clamp(p.y + Math.sin(ang) * 95, OY + 34, OY + ROOM_H * S - 34);
+      const ang = Math.atan2(tgt.y - e.y, tgt.x - e.x);
+      const nx = clamp(tgt.x + Math.cos(ang) * 95, OX + 34, OX + ROOM_W * S - 34);
+      const ny = clamp(tgt.y + Math.sin(ang) * 95, OY + 34, OY + ROOM_H * S - 34);
       if (!circleHitsWall(nx, ny, e.r)) { e.x = nx; e.y = ny; }
       break;
     }
@@ -3092,11 +3115,12 @@ function resolveBossCast(e) {
       const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
       const tx = p.x + dx / d * 85, ty = p.y + dy / d * 85;
       if (!circleHitsWall(tx, ty, p.r)) { p.x = tx; p.y = ty; }
-      G.hazards.push({ type:'blackhole', x:rand(OX+60,OX+ROOM_W*S-60), y:rand(OY+55,OY+ROOM_H*S-55), r:56, life:3.8, maxLife:3.8, dmg:hazardDmg() });
+      const bx = clamp(tgt.x, OX + 60, OX + ROOM_W * S - 60), by = clamp(tgt.y, OY + 55, OY + ROOM_H * S - 55);
+      G.hazards.push({ type:'blackhole', x:bx, y:by, r:56, life:3.8, maxLife:3.8, dmg:hazardDmg() });
       break;
     }
     case 'ember': {
-      const dx = p.x - e.x, dy = p.y - e.y;
+      const dx = tgt.x - e.x, dy = tgt.y - e.y;
       for (let i = 1; i <= 3; i++) {
         const hx = clamp(e.x + dx * (i / 3), OX + 45, OX + ROOM_W * S - 45);
         const hy = clamp(e.y + dy * (i / 3), OY + 40, OY + ROOM_H * S - 40);
@@ -3105,8 +3129,8 @@ function resolveBossCast(e) {
       break;
     }
     case 'frostking':
-      G.hazards.push({ type:'rune', x:p.x, y:p.y, r:46, life:2, maxLife:2, tick:1, dmg:hazardDmg(), freeze:true });
-      spawnRing(p.x, p.y, 46, '#9fe8ff', .5, 3);
+      G.hazards.push({ type:'rune', x:tgt.x, y:tgt.y, r:46, life:2, maxLife:2, tick:1, dmg:hazardDmg(), freeze:true });
+      spawnRing(tgt.x, tgt.y, 46, '#9fe8ff', .5, 3);
       break;
     case 'clock':
       e.shieldHp = Math.max(e.shieldHp, 2);
@@ -3121,10 +3145,11 @@ function resolveBossCast(e) {
 }
 function updateBossCast(e, dt) {
   if (!BOSS_CASTS[e.bossType]) return false;
-  if (e.stunTimer > 0) { e.stunTimer -= dt; return true; }
+  if (e.castRecovery > 0) e.castRecovery = Math.max(0, e.castRecovery - dt);
   if (e.castTimer > 0) {
     e.castTimer -= dt;
-    if (e.bossType === 'abyss' && abyssMinionCount() === 0) { interruptBossCast(e); return true; }
+    // 霸体读条：不可打断，缓慢逼近保持压迫；技能落点已锁定，靠走位与冲刺无敌帧应对
+    bossApproach(e, dt, getEnemySpeedMult(), 70, 26);
     if (e.castTimer <= 0) resolveBossCast(e);
     return e.castTimer > 0;
   }
@@ -3156,7 +3181,7 @@ function updateBoss(e, dt) {
   let want=ratio<.33?3:ratio<.66?2:1;
   if (want>e.phase) { bossTransition(e,want); return; }
   if (e.bossType==='abyss') {
-    const minions=G.enemies.filter(x=>x.type==='minion'&&!x.isAlly).length;
+    const minions=G.enemies.filter(x=>x.type==='minion'&&!x.isAlly&&!x.dead).length;
     if (e.abyssWindow>0) {
       // 清空小怪后的输出窗口：Boss 可受伤、不召唤
       e.abyssWindow-=dt; e.invuln=false;
@@ -3432,13 +3457,17 @@ function onWallHit(e, axis) {
 function damageEnemy(e, dmg, fromReflect, src) {
   if (e.isAlly || e.invuln || e.hidden || e.buried) return;
   if (fromReflect && e.isBoss && e.bossType==='chaos') return;
-  if (e.isBoss && e.bossType==='abyss' && !(e.abyssWindow>0) && G.enemies.some(x=>x.type==='minion'&&!x.isAlly)) return;
-  if (e.isBoss && e.castTimer > 0 && src === 'dash') interruptBossCast(e);
+  if (e.isBoss && e.bossType==='abyss' && !(e.abyssWindow>0) && G.enemies.some(x=>x.type==='minion'&&!x.isAlly&&!x.dead)) return;
   // 破甲（碎星 Lv1/2 +50%/+100%，破甲 Lv3 完全无视）
   const pierce = Math.min(1, AV('pierceShield') + AV('shieldBreak') + CS('pierceShield') + CV('shieldBreak'));
   let out = dmg;
   if (e.vulnTimer>0) out *= 1 + AV('vuln') + SV('vuln');
   if (e.ultVulnTimer>0) out *= 1.3; // 大招易伤（即使没有厄咒异象也生效）
+  // Boss 读条霸体：前中期减伤 50% / 中后期 75% / 25 层起免疫；技能结束后 1.5s 破绽受伤 +25%
+  const castDR = bossCastDR(e);
+  if (castDR >= 1) { spawnFloater(e.x, e.y - e.r, '免疫', '#ffe9a8'); return; }
+  if (castDR > 0) out *= 1 - castDR;
+  if (e.castRecovery > 0) out *= 1.25;
   // 暴击
   const crit = clamp(AV('crit')+SV('crit')+CV('crit')+CS('crit'),0,.75);
   let isCrit = rnd()<crit;
@@ -4364,6 +4393,20 @@ function drawUI() {
     textGlow(`${boss.name}  ${boss.hp}/${boss.maxHp}   P${boss.phase}`,CW/2,by+10,'bold 10px monospace','#ffffff','center');
     const cfg=BOSS_MAP[boss.bossType];
     if (cfg) textGlow(cfg.phases[boss.phase-1],CW/2,by+26,'9px monospace',boss.color,'center');
+    // 霸体读条 / 破绽窗：统一放在顶部血条下方，保证任何位置都清晰可读
+    if (boss.castTimer > 0 && boss.castDur > 0) {
+      const prog = clamp(1 - boss.castTimer / boss.castDur, 0, 1);
+      const dr = bossCastDR(boss), immune = dr >= 1;
+      const col = immune ? '#ff5c5c' : '#ffe9a8';
+      const cw = Math.min(360, bw * .6), cx = CW/2 - cw/2, cy = by + 48;
+      roundRect(cx - 2, cy - 2, cw + 4, 10, 5, 'rgba(8,12,24,.92)', rgba(col, .9));
+      ctx.fillStyle = col; roundRect(cx, cy, Math.max(2, cw * prog), 6, 3, col);
+      textGlow(`${boss.castName} · ${immune ? '霸体 · 伤害免疫' : '霸体 · 减伤 ' + Math.round(dr * 100) + '%'}`,
+        CW/2, cy - 5, 'bold 10px sans-serif', col, 'center');
+      if (immune) { ctx.strokeStyle = rgba('#ff3b3b', .35 + .45 * prog); ctx.lineWidth = 3; ctx.strokeRect(bx - 2, by - 2, bw + 4, bh + 4); }
+    } else if (boss.castRecovery > 0) {
+      textGlow(`破绽! 受伤 +25% (${boss.castRecovery.toFixed(1)}s)`, CW/2, by + 42, 'bold 10px sans-serif', '#a8ffea', 'center');
+    }
   } else if (G.state==='play') {
     const n=G.enemies.filter(e=>!e.isAlly).length;
     textGlow(`剩余 ${n}`,CW/2,18,'bold 10px monospace','#8fa5c8','center');
