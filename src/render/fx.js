@@ -5,23 +5,60 @@
 //  依赖（全局）：G / SIM_MODE / rnd / rand / sfx / currentTheme / OX / OY / ROOM_W / ROOM_H / S
 //  暴露（全局）：spawnParticles / spawnRing / spawnFloater / screenFlash / updateFx
 // ============================================================
+// v0.8 对象池：复用粒子/环/飘字/尘埃对象，减少每帧对象分配与 splice 移动
+const FX_POOL = { particles: [], rings: [], floaters: [], motes: [] };
+function fxAlloc(pool, make) {
+  const o = pool.pop();
+  if (o) return o;
+  return make();
+}
+function fxMakeParticle() {
+  return { x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 0, size: 0, color: '#fff', kind: 'spark', rot: 0, spin: 0 };
+}
+function fxMakeRing() {
+  return { x: 0, y: 0, r0: 0, r1: 0, color: '#fff', life: 0, maxLife: 0, width: 0 };
+}
+function fxMakeFloater() {
+  return { x: 0, y: 0, text: '', color: '#ffffff', life: 0, maxLife: 0, big: false, vx: 0 };
+}
+function fxMakeMote() {
+  return { x: 0, y: 0, vy: 0, vx: 0, life: 0, maxLife: 0, size: 0, color: '#fff' };
+}
+// 预热一小批，避免开局尖峰分配
+for (let i = 0; i < 128; i++) FX_POOL.particles.push(fxMakeParticle());
+for (let i = 0; i < 16; i++) FX_POOL.rings.push(fxMakeRing());
+for (let i = 0; i < 16; i++) FX_POOL.floaters.push(fxMakeFloater());
+for (let i = 0; i < 46; i++) FX_POOL.motes.push(fxMakeMote());
+
 function spawnParticles(x, y, n, color, kind) {
   if (SIM_MODE) return;
+  const pool = FX_POOL.particles, arr = G.particles;
   for (let i = 0; i < n; i++) {
     const a = rnd() * Math.PI * 2, sp = rand(28, kind === 'shard' ? 220 : 150);
     const life = rand(0.22, kind === 'ember' ? 0.8 : 0.58);
-    G.particles.push({ x, y, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp - (kind === 'ember' ? 32 : 0),
-      life, maxLife: life, size: rand(1.5, kind === 'shard' ? 4 : 3), color, kind: kind || 'spark',
-      rot: rand(0, 6.28), spin: rand(-8, 8) });
+    const size = rand(1.5, kind === 'shard' ? 4 : 3);
+    const rot = rand(0, 6.28), spin = rand(-8, 8);
+    const p = fxAlloc(pool, fxMakeParticle);
+    p.x = x; p.y = y; p.vx = Math.cos(a)*sp; p.vy = Math.sin(a)*sp - (kind === 'ember' ? 32 : 0);
+    p.life = life; p.maxLife = life; p.size = size; p.color = color; p.kind = kind || 'spark';
+    p.rot = rot; p.spin = spin;
+    arr.push(p);
   }
 }
 function spawnRing(x, y, r, color, life, width) {
   if (SIM_MODE) return;
-  G.rings.push({ x, y, r0: r * 0.15, r1: r, color, life: life || 0.4, maxLife: life || 0.4, width: width || 3 });
+  const o = fxAlloc(FX_POOL.rings, fxMakeRing);
+  o.x = x; o.y = y; o.r0 = r * 0.15; o.r1 = r; o.color = color;
+  o.life = life || 0.4; o.maxLife = life || 0.4; o.width = width || 3;
+  G.rings.push(o);
 }
 function spawnFloater(x, y, text, color, big) {
   if (SIM_MODE) return;
-  G.floaters.push({ x, y: y - 8, text, color: color || '#ffffff', life: 0.75, maxLife: 0.75, big: !!big, vx: rand(-12, 12) });
+  const o = fxAlloc(FX_POOL.floaters, fxMakeFloater);
+  const vx = rand(-12, 12);
+  o.x = x; o.y = y - 8; o.text = text; o.color = color || '#ffffff';
+  o.life = 0.75; o.maxLife = 0.75; o.big = !!big; o.vx = vx;
+  G.floaters.push(o);
 }
 function screenFlash(a, color) { G.flash = Math.max(G.flash, a); G.flashColor = color || '#ffffff'; }
 
@@ -40,26 +77,44 @@ function updateFx(dt) {
     }
     G.deathBlasts = G.deathBlasts.filter(b => !b.done);
   }
-  for (let i = G.particles.length - 1; i >= 0; i--) {
-    const p = G.particles[i];
+  // 原地压缩存活元素（保持顺序、无 splice），死亡对象回池
+  const parts = G.particles, ppool = FX_POOL.particles;
+  let pw = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
     p.x += p.vx * dt; p.y += p.vy * dt;
     p.vx *= (p.kind === 'ember' ? 0.98 : 0.9); p.vy *= 0.9;
     if (p.kind === 'ember') p.vy -= 30 * dt;
     p.rot += p.spin * dt; p.life -= dt;
-    if (p.life <= 0) G.particles.splice(i, 1);
+    if (p.life > 0) parts[pw++] = p; else ppool.push(p);
   }
-  for (let i = G.rings.length - 1; i >= 0; i--) { G.rings[i].life -= dt; if (G.rings[i].life <= 0) G.rings.splice(i, 1); }
-  for (let i = G.floaters.length - 1; i >= 0; i--) {
-    const f = G.floaters[i]; f.life -= dt; f.y -= 26 * dt; f.x += f.vx * dt;
-    if (f.life <= 0) G.floaters.splice(i, 1);
+  parts.length = pw;
+  const rings = G.rings, rpool = FX_POOL.rings;
+  let rw = 0;
+  for (let i = 0; i < rings.length; i++) {
+    const r = rings[i]; r.life -= dt;
+    if (r.life > 0) rings[rw++] = r; else rpool.push(r);
   }
+  rings.length = rw;
+  const flts = G.floaters, fpool = FX_POOL.floaters;
+  let fw = 0;
+  for (let i = 0; i < flts.length; i++) {
+    const f = flts[i]; f.life -= dt; f.y -= 26 * dt; f.x += f.vx * dt;
+    if (f.life > 0) flts[fw++] = f; else fpool.push(f);
+  }
+  flts.length = fw;
   // 环境尘埃
   if (G.motes.length < 46 && rnd() < dt * 22) {
-    G.motes.push({ x: rand(OX, OX + ROOM_W*S), y: OY + ROOM_H*S, vy: rand(-9, -26), vx: rand(-6, 6),
-      life: rand(3, 8), maxLife: 8, size: rand(0.6, 1.8), color: currentTheme().mote });
+    const m = fxAlloc(FX_POOL.motes, fxMakeMote);
+    m.x = rand(OX, OX + ROOM_W*S); m.y = OY + ROOM_H*S; m.vy = rand(-9, -26); m.vx = rand(-6, 6);
+    m.life = rand(3, 8); m.maxLife = 8; m.size = rand(0.6, 1.8); m.color = currentTheme().mote;
+    G.motes.push(m);
   }
-  for (let i = G.motes.length - 1; i >= 0; i--) {
-    const m = G.motes[i]; m.x += m.vx*dt; m.y += m.vy*dt; m.life -= dt;
-    if (m.life <= 0) G.motes.splice(i, 1);
+  const motes = G.motes, mpool = FX_POOL.motes;
+  let mw = 0;
+  for (let i = 0; i < motes.length; i++) {
+    const m = motes[i]; m.x += m.vx*dt; m.y += m.vy*dt; m.life -= dt;
+    if (m.life > 0) motes[mw++] = m; else mpool.push(m);
   }
+  motes.length = mw;
 }

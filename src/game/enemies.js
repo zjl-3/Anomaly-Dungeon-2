@@ -149,7 +149,8 @@ function updateAlly(e, i, dt) {
   for (const o of G.enemies.slice()) {
     if (o.isAlly) continue;
     if (dist(e.x,e.y,o.x,o.y)<e.r+o.r) {
-      damageEnemy(o, spellDamage((1.4 + AV('allyPower') + SV('allyPower')) * (e.dmgMult || 1) * (G.shadeBoost > 0 ? 1.5 : 1)), false, 'ally');
+      // v0.8 平衡：鬼修残影伤害 ×1.4（其余职业的残影保持原值，避免连带 buff 影刹/召唤系）
+      damageEnemy(o, spellDamage((1.4 + AV('allyPower') + SV('allyPower')) * (G.classId==='guixiu' ? 1.4 : 1) * (e.dmgMult || 1) * (G.shadeBoost > 0 ? 1.5 : 1)), false, 'ally');
       const idx=G.enemies.indexOf(e); if (idx>=0) G.enemies.splice(idx,1);
       break;
     }

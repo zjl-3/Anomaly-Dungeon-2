@@ -114,7 +114,10 @@ src/
 python3 tools/qa_v04.py                    # 确定性 / 回放 / 大招 / 图腾分级
 python3 tools/qa_boss_casts.py             # 9 Boss 霸体/减伤/落点锁定/破绽窗
 python3 tools/verify_fixes.py              # P0/P1 修复回归
+python3 tools/qa_v08.py                    # v0.8：跨局确定性 / startGame 残留 / 输入缓冲
+python3 tools/perf_probe.py                # v0.8：帧率与帧耗时探针
 python3 tools/run_batch.py --runs 30       # 210 局基线对比（对 index.html 跑）
+python3 tools/sim_summary.py data/results_v08.json --compare data/results_v08_base.json
 ```
 
 ## 6. 确定性红线（不变）
@@ -123,3 +126,9 @@ python3 tools/run_batch.py --runs 30       # 210 局基线对比（对 index.htm
 - 每局状态必须在 `startGame()`（`game/room.js`）显式重置。
 - 录制格式 v2 `[mx, my, dashDx, dashDy, ultFlag]` 兼容旧记录（`game/sim.js`）。
 - 事件总线 `Events.emit` 回调内禁止消费 `rnd()`。
+
+## 7. v0.8 两处实现约定
+
+- **输入缓冲**：`resolveLiveInput()` 用 `G.simStep` 帧计数（`INPUT_BUFFER_FRAMES=9`）缓存冲刺/大招请求，不读真实时钟；回放与 `AnomalySim` 走另一条输入路径，不受缓冲影响。
+- **FX 对象池**：`src/render/fx.js` 的 `FX_POOL` 假定所有粒子/环/飘字都经 `spawn*` 创建并在 `updateFx` 中回池；不要在其它模块直接往 `G.particles` 等数组 push 新对象。
+- **跨局泄漏教训**：`startGame()` 必须重置所有会被 `update()` 读取的计时字段（v0.8 补了 `hitStop/bossPressure/heartTimer/deathBlasts/deathBlastColor`）。回归见 `tools/qa_v08.py`。

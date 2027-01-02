@@ -216,12 +216,13 @@ function killEnemy(e) {
   }
   if (AL('swarm')>0 && rnd()<AV('swarm') && G.enemies.filter(x=>x.isAlly).length<allyCap)
     spawnAllyShade(e.x+rand(-12,12),e.y+rand(-12,12),true);
-  if (G.classId==='guixiu' && G.classLevel>=3 && rnd()<.5 && G.enemies.filter(x=>x.isAlly).length<allyCap)
+  // v0.8 平衡：鬼修击杀召影概率 0.5→0.8（仅鬼修，实测 100 局通关率 2%→9%）
+  if (G.classId==='guixiu' && G.classLevel>=3 && rnd()<.8 && G.enemies.filter(x=>x.isAlly).length<allyCap)
     spawnAllyShade(e.x+rand(-16,16),e.y+rand(-16,16));
   // 影刹潜行刷新
   if (G.classId==='yingsha'&&G.classLevel>=3) { p.stealTimer=1.5; p.stealCritUsed=false; }
 }
-function hitPlayer(dmg, source) {
+function hitPlayer(dmg, source, dirX, dirY) {
   const p=G.player;
   if (p.invuln>0 || p.dashTimer>0 || G.state!=='play') return;
   dmg=Math.max(1,Math.round((dmg||1)*Math.max(.35, 1-AV('armor')-SV('armor')-CV('armor')-(CLASSES[G.classId].passive.armor||0))));
@@ -236,6 +237,13 @@ function hitPlayer(dmg, source) {
     // v0.7 hit-stop：受击瞬间 0.09s 时间冻结（借鉴 SpaceHuggers 打击反馈），只对实际掉血生效
     G.hitStop = Math.max(G.hitStop, 0.09);
     G.shake = Math.max(G.shake, 10);
+    // 记录来袭方向（仅渲染层方向性震屏读取，不参与玩法/随机）
+    let sdx = 0, sdy = 0;
+    if (source && isFinite(source.x) && isFinite(source.y)) { sdx = p.x - source.x; sdy = p.y - source.y; }
+    else if (dirX !== undefined && dirY !== undefined) { sdx = dirX; sdy = dirY; }
+    const sdl = Math.hypot(sdx, sdy);
+    if (sdl > 0.001) { G.shakeDirX = sdx / sdl; G.shakeDirY = sdy / sdl; G.shakeDirTime = 0.18; }
+    else { G.shakeDirX = 0; G.shakeDirY = 0; G.shakeDirTime = 0; }
     spawnParticles(p.x,p.y,12,'#ff6666','spark'); screenFlash(.2,'#ff4444'); sfx('hurt');
     if (AL('berserk')) p.rageTimer=4;
     if (SPF('bloodrite') && G.roomHeals<BAL.healPerRoom && !G.bloodriteUsed) {
@@ -317,7 +325,7 @@ function updateBullets(dt) {
       }
       if (hitAlly) { G.bullets.splice(i,1); continue; }
       if (p.invuln<=0 && p.dashTimer<=0 && dist(b.x,b.y,p.x,p.y)<b.r+p.r) {
-        hitPlayer(b.dmg||1,null); G.bullets.splice(i,1);
+        hitPlayer(b.dmg||1,null,b.vx,b.vy); G.bullets.splice(i,1);
       }
     }
   }
@@ -395,7 +403,7 @@ function updateHazards(dt) {
         h.tick=(h.tick||0)-dt;
         if (h.tick<=0) {
           h.tick=h.type==='blackhole'?.9:.7;
-          hitPlayer(h.dmg||1,null);
+          hitPlayer(h.dmg||1,null,p.x-h.x,p.y-h.y);
           for(const e of G.enemies.slice()) if(!e.isAlly&&dist(h.x,h.y,e.x,e.y)<h.r && h.dmg>1) damageEnemy(e,spellDamage(1),false);
         }
       }
@@ -435,6 +443,7 @@ function update(dt) {
   if (!SIM_MODE && document.getElementById('codex-overlay').classList.contains('show')) { updateFx(dt); return; }
   G.time+=dt;
   if (G.shake>0) G.shake=Math.max(0,G.shake-dt*30);
+  if (G.shakeDirTime>0) G.shakeDirTime=Math.max(0,G.shakeDirTime-dt);
   if (G.flash>0) G.flash=Math.max(0,G.flash-dt*3);
   if (G.roomIntro>0) G.roomIntro-=dt*.8;
   if (G.state==='bossIntro') { G.bossIntroTimer-=dt; updateFx(dt); if (G.bossIntroTimer<=0) G.state='play'; return; }

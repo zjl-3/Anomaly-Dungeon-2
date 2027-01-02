@@ -117,7 +117,7 @@ function spawnRuneShot(p) {
   const a0 = Math.atan2(p.dashDir.y, p.dashDir.x);
   for (let i=0;i<3;i++) {
     const a = a0 + (i-1)*.34;
-    pushBullet({ x:p.x,y:p.y,vx:Math.cos(a)*260,vy:Math.sin(a)*260,r:4,color:'#8deaff',type:'blade',base:1.4,life:1.1,homing:true });
+    pushBullet({ x:p.x,y:p.y,vx:Math.cos(a)*260,vy:Math.sin(a)*260,r:4,color:'#8deaff',type:'blade',base:1.9,life:1.1,homing:true }); // v0.8：1.4→1.9
   }
 }
 function spawnShadowShot(p) {

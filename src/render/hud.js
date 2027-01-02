@@ -56,7 +56,13 @@ function render() {
   if (G.state==='title') { renderTitle(); syncUI(); return; }
   updateUltBanner();
   const sx=G.shake>0?(Math.random()-.5)*G.shake:0, sy=G.shake>0?(Math.random()-.5)*G.shake:0; // 仅画面抖动，不消耗玩法随机
-  ctx.save(); ctx.translate(sx,sy);
+  // 方向性受击震屏叠加：0.18s 内沿来袭方向短促衰减偏移（纯渲染，不影响玩法与随机流）
+  let dsx=0, dsy=0;
+  if (G.shakeDirTime>0 && (G.shakeDirX||G.shakeDirY)) {
+    const k=Math.max(0,Math.min(1,G.shakeDirTime/0.18)), amp=7*k*k;
+    dsx=G.shakeDirX*amp; dsy=G.shakeDirY*amp;
+  }
+  ctx.save(); ctx.translate(sx+dsx,sy+dsy);
   drawTiles();
   // 玩家光晕
   if (G.player&&G.state!=='dead') drawGlow(G.player.x,G.player.y,58,CLASSES[G.classId].color,.13);

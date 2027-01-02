@@ -143,14 +143,22 @@ function queueUlt() {
   if (G.replaying) return;
   G.ultQueued = true;
 }
+// 冲刺/大招输入缓冲窗口：9 个固定帧 = 150ms（@60Hz），按 G.simStep 帧计数判定，确定性、不依赖真实时间
+const INPUT_BUFFER_FRAMES = 9;
 function resolveLiveInput() {
   const { mx, my } = readRawInput();
+  const p = G.player;
   let dash = null, ult = false;
-  if (G.ultQueued) { G.ultQueued = false; ult = true; }
+  // 大招：不可用瞬间按下先入缓冲，窗口内满足 ultReady()（充能/次数/冷却）才释放，不绕过原校验
+  if (G.ultQueued) { G.ultQueued = false; G.ultBufFrame = G.simStep; }
+  if (G.ultBufFrame >= 0) {
+    if (G.simStep - G.ultBufFrame >= INPUT_BUFFER_FRAMES) G.ultBufFrame = -1;
+    else if (G.state === 'play' && ultReady()) { ult = true; G.ultBufFrame = -1; }
+  }
+  // 冲刺：按下瞬间冻结方向/冲刺点入缓冲，dashCharges/dashTimer 条件满足时自动释放
   if (G.dashQueued) {
     G.dashQueued = false;
-    const p = G.player;
-    if (G.state === 'play' && p && p.dashCharges > 0 && p.dashTimer <= 0) {
+    if (G.state === 'play' && p) {
       let dx = mx, dy = my;
       if (G.dashPoint) {
         dx = G.dashPoint.x - p.x; dy = G.dashPoint.y - p.y;
@@ -159,9 +167,17 @@ function resolveLiveInput() {
         dx = p.facing.x; dy = p.facing.y;
       }
       const len = Math.hypot(dx, dy) || 1;
-      dash = [dx / len, dy / len];
+      G.dashBufDx = dx / len; G.dashBufDy = dy / len;
+      G.dashBufFrame = G.simStep;
     }
     G.dashPoint = null;
+  }
+  if (G.dashBufFrame >= 0) {
+    if (G.simStep - G.dashBufFrame >= INPUT_BUFFER_FRAMES) G.dashBufFrame = -1;
+    else if (G.state === 'play' && p && p.dashCharges > 0 && p.dashTimer <= 0) {
+      dash = [G.dashBufDx, G.dashBufDy];
+      G.dashBufFrame = -1;
+    }
   }
   return { mx, my, dash, ult };
 }

@@ -27,7 +27,7 @@ const ULT_INFO = {
 function ultReady() {
   return (G.ultCharge || 0) >= 100 && (G.ultUses || 0) < ULT_MAX_USES && (G.ultCd || 0) <= 0;
 }
-const ULT_GAIN = { xiuxian:0.8, wufu:1.05, guixiu:1.05, leifa:0.6, jigong:0.72, fushi:1.1, yingsha:0.6 };
+const ULT_GAIN = { xiuxian:0.8, wufu:1.05, guixiu:1.05, leifa:0.6, jigong:0.72, fushi:1.4, yingsha:0.6 }; // v0.8：符箓师 1.1→1.4
 function addUltCharge(n) {
   if (G.state !== 'play') return;
   if ((G.ultCharge || 0) >= 100) return;

@@ -205,13 +205,21 @@ function drawPostFX() {
   }
   // 慢速
   if (G.slowmoTimer > 0) { ctx.fillStyle = 'rgba(90,170,255,.07)'; ctx.fillRect(0, 0, CW, CH); }
-  // 受伤红边
+  // 受伤红边 / 低血量红晕（纯表现层：只读 p.invuln 与 hp，不改玩法数值）
   const p = G.player;
-  if (p && p.invuln > 0.75) {
-    ctx.save(); ctx.globalAlpha = (p.invuln - .75) * .8;
-    const g = ctx.createRadialGradient(CW/2,CH/2,120,CW/2,CH/2,340);
-    g.addColorStop(0,'rgba(255,0,0,0)'); g.addColorStop(1,'rgba(255,20,40,.6)');
-    ctx.fillStyle=g; ctx.fillRect(0,0,CW,CH); ctx.restore();
+  if (p && G.state !== 'dead') {
+    const hitK = clamp((p.invuln - .75) / .25, 0, 1);   // 受击瞬间 1 → 0.25s 内衰减
+    const hpRatio = p.maxHp > 0 ? p.hp / p.maxHp : 1;
+    const lowK = clamp((0.4 - hpRatio) / 0.4, 0, 1);    // HP<40% 渐强，越低越浓并随心跳脉动
+    const pulse = 0.5 + 0.5 * Math.sin(G.time * (5 + lowK * 5));
+    const a = hitK * .30 + lowK * (.20 + .12 * pulse);
+    if (a > 0.01) {
+      const g = ctx.createRadialGradient(CW/2, CH/2, CH*.30, CW/2, CH/2, CH*.86);
+      g.addColorStop(0, 'rgba(255,0,20,0)');
+      g.addColorStop(.62, `rgba(255,10,30,${(a * .45).toFixed(3)})`);
+      g.addColorStop(1, `rgba(215,0,25,${Math.min(.7, a * 1.5).toFixed(3)})`);
+      ctx.save(); ctx.fillStyle = g; ctx.fillRect(0, 0, CW, CH); ctx.restore();
+    }
   }
   // 闪光
   if (G.flash > 0) { ctx.fillStyle = rgba(G.flashColor, G.flash * .45); ctx.fillRect(0, 0, CW, CH); }

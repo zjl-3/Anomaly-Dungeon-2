@@ -341,6 +341,9 @@ function startGame(seedOverride, isReplay) {
   G.anomalies=[]; G.anomalyLevels={}; G.synergies=[]; G.lastSynergies=[];
   G.specials=[]; G.specialLevels={}; G.globalLevel=0; G.curses=[];
   G.kills=0; G.time=0; G.shake=0; G.flash=0; G.flashColor='#ffffff';
+  G.shakeDirX=0; G.shakeDirY=0; G.shakeDirTime=0;
+  // v0.8 修复：命中停顿/威压/心跳/殉爆色跨局残留，导致同页连跑结果不可复现（hitStop 会缩放 dt）
+  G.hitStop=0; G.bossPressure=0; G.heartTimer=0; G.deathBlasts=null; G.deathBlastColor=null;
   G.roomElapsed=0; G.stuckTimer=0; G.rewardNeed=1; G.rewardTimerSuspended=false;
   G.specialMode='normal'; G.pendingReplaceId=null; G.specialPrevChoices=null;
   G.nightDomain=false; G.classLevel=1; G.spirit=0; G.auraTimer=0; G.pathProgress=0;
@@ -348,6 +351,7 @@ function startGame(seedOverride, isReplay) {
   G.stats={dmgDealt:0,dmgTaken:0,bestCombo:0};
   G.dmgBy={dash:0,bullet:0,explode:0,ally:0,other:0}; G.dashStats={count:0,hit:0,miss:0};
   G.bosses=[]; G.curBoss=null; G.simStep=0; G.dashQueued=false; G.dashPoint=null;
+  G.dashBufFrame=-1; G.dashBufDx=0; G.dashBufDy=0; G.ultBufFrame=-1;
   G.turretTimer=null; G.fuTimer=0; G.shadowTimer=0; G.bloodriteUsed=false; G.bossIntroTimer=0;
   G.ultCharge=0; G.ultUses=0; G.ultCd=0; G.ultQueued=false; G.ultCasts=0; G.ultByClass={};
   G.lastEnemyCount=0; G.banner=null;
