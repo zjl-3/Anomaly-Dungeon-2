@@ -233,10 +233,53 @@ function drawUI() {
     ctx.fillStyle=g; roundRect(bx+1,by+1,Math.max(0,(bw-2)*ratio),bh-2,5,ctx.fillStyle);
     P(bx+1,by+1,Math.max(0,(bw-2)*ratio),3,'rgba(255,255,255,.22)');
     for(const q of [.33,.66]) { P(bx+bw*q,by,1,bh,'rgba(255,255,255,.55)'); }
-    textGlow(`${boss.name}  ${boss.hp}/${boss.maxHp}   P${boss.phase}${boss.enraged ? '  ⚠ 狂暴' : ''}   ${boss.chaseDash ? '⚡ 扑击' : ''}`,
+    textGlow(`${boss.name}  ${boss.hp}/${boss.maxHp}${boss.enraged ? '  ⚠ 狂暴' : ''}   ${boss.chaseDash ? '⚡ 扑击' : ''}`,
       CW/2, by+10, 'bold 10px monospace', boss.enraged ? '#ff8899' : '#ffffff', 'center');
     const cfg=BOSS_MAP[boss.bossType];
-    if (cfg) textGlow(cfg.phases[boss.phase-1],CW/2,by+26,'9px monospace',boss.color,'center');
+    // v0.9 阶段条：阶段 x/y + 分段小格（已到达点亮，当前格脉冲高亮）；整行置于 by+25，避开血条文字(by+10)与读条标签
+    {
+      const pTotal = cfg && cfg.phases ? cfg.phases.length : Math.max(1, boss.phase || 1);
+      const pCur = clamp(boss.phase || 1, 1, pTotal);
+      const pname = cfg && cfg.phases ? (cfg.phases[pCur - 1] || '') : '';
+      const lbl = `阶段 ${pCur}/${pTotal}`;
+      const rowY = by + 25, pipW = 10, pipH = 5, pipGap = 3;
+      ctx.save();
+      ctx.font = 'bold 9px monospace';
+      const lw = ctx.measureText(lbl).width;
+      ctx.font = '9px monospace';
+      const nmW = pname ? ctx.measureText(pname).width : 0;
+      const pipsW = pTotal * pipW + (pTotal - 1) * pipGap;
+      const contentW = lw + 7 + pipsW + (pname ? 7 + nmW : 0);
+      const gx = CW / 2 - contentW / 2;
+      roundRect(gx - 6, rowY - 9, contentW + 12, 14, 5, 'rgba(6,10,20,.82)', rgba(boss.color, .3));
+      textGlow(lbl, gx, rowY, 'bold 9px monospace', boss.color, 'left');
+      let px = gx + lw + 7;
+      const pipY = rowY - 5;
+      for (let i = 0; i < pTotal; i++) {
+        const active = i < pCur, current = i === pCur - 1;
+        if (current) {
+          const pulse = .5 + .5 * Math.sin(G.time * 7);
+          ctx.save();
+          ctx.shadowColor = boss.color; ctx.shadowBlur = 5 + 5 * pulse;
+          P(px, pipY, pipW, pipH, shade(boss.color, 1.1 + .3 * pulse));
+          ctx.restore();
+          ctx.strokeStyle = `rgba(255,255,255,${(.55 + .4 * pulse).toFixed(3)})`; ctx.lineWidth = 1;
+          ctx.strokeRect(px - .5, pipY - .5, pipW + 1, pipH + 1);
+        } else if (active) {
+          P(px, pipY, pipW, pipH, boss.color);
+          P(px, pipY, pipW, 1, 'rgba(255,255,255,.35)');
+          ctx.strokeStyle = rgba(boss.color, .85); ctx.lineWidth = 1;
+          ctx.strokeRect(px - .5, pipY - .5, pipW + 1, pipH + 1);
+        } else {
+          P(px, pipY, pipW, pipH, 'rgba(20,26,42,.92)');
+          ctx.strokeStyle = rgba(boss.color, .42); ctx.lineWidth = 1;
+          ctx.strokeRect(px - .5, pipY - .5, pipW + 1, pipH + 1);
+        }
+        px += pipW + pipGap;
+      }
+      if (pname) textGlow(pname, px - pipGap + 7, rowY, '9px monospace', rgba(boss.color, .88), 'left');
+      ctx.restore();
+    }
     if (boss.enraged) { // 狂暴：血条燃烧边缘
       ctx.save(); ctx.strokeStyle = `rgba(255,40,50,${(.45 + Math.sin(G.time * 8) * .3).toFixed(3)})`;
       ctx.lineWidth = 2.5; ctx.strokeRect(bx - 3, by - 3, bw + 6, bh + 6); ctx.restore();
@@ -245,15 +288,38 @@ function drawUI() {
     if (boss.castTimer > 0 && boss.castDur > 0) {
       const prog = clamp(1 - boss.castTimer / boss.castDur, 0, 1);
       const dr = bossCastDR(boss), immune = dr >= 1;
-      const col = immune ? '#ff5c5c' : '#ffe9a8';
+      const stage2 = boss.castStage === 2;
+      const col = stage2 ? '#ff5c6e' : (immune ? '#ff5c5c' : '#ffe9a8');
       const cw = Math.min(360, bw * .6), cx = CW/2 - cw/2, cy = by + 48;
-      roundRect(cx - 2, cy - 2, cw + 4, 10, 5, 'rgba(8,12,24,.92)', rgba(col, .9));
-      ctx.fillStyle = col; roundRect(cx, cy, Math.max(2, cw * prog), 6, 3, col);
-      textGlow(`${boss.castName} · ${immune ? '霸体 · 伤害免疫' : '霸体 · 减伤 ' + Math.round(dr * 100) + '%'}`,
-        CW/2, cy - 5, 'bold 10px sans-serif', col, 'center');
-      if (immune) { ctx.strokeStyle = rgba('#ff3b3b', .35 + .45 * prog); ctx.lineWidth = 3; ctx.strokeRect(bx - 2, by - 2, bw + 4, bh + 4); }
+      if (stage2) {
+        // 第二段连招：亮红 + 双线边框 + 脉冲，明确更危险
+        const pulse = .55 + .45 * Math.sin(G.time * 12);
+        roundRect(cx - 3, cy - 3, cw + 6, 12, 6, 'rgba(30,4,10,.95)', rgba('#ff3d55', .55 + .4 * pulse));
+        roundRect(cx - 1, cy - 1, cw + 2, 8, 4, null, rgba('#ffd6da', .62));
+        const fw = Math.max(2, cw * prog);
+        roundRect(cx, cy, fw, 6, 3, col);
+        P(cx + 1, cy + 1, Math.max(0, fw - 2), 1, 'rgba(255,255,255,.4)');
+      } else {
+        roundRect(cx - 2, cy - 2, cw + 4, 10, 5, 'rgba(8,12,24,.92)', rgba(col, .9));
+        ctx.fillStyle = col; roundRect(cx, cy, Math.max(2, cw * prog), 6, 3, col);
+      }
+      const drTxt = immune ? '霸体 · 伤害免疫' : '霸体 · 减伤 ' + Math.round(dr * 100) + '%';
+      const castTxt = stage2 ? `❖ 连招 · 第二段 · ${boss.castName} · ${drTxt}` : `${boss.castName} · ${drTxt}`;
+      ctx.save(); ctx.font = 'bold 10px sans-serif';
+      const tw = ctx.measureText(castTxt).width;
+      ctx.restore();
+      // 文字暗底铭牌：浅色主题 / 扇形预警铺底时仍清晰
+      roundRect(CW/2 - tw/2 - 7, cy - 16, tw + 14, 12, 4,
+        stage2 ? 'rgba(28,4,10,.9)' : 'rgba(5,9,18,.82)', rgba(col, stage2 ? .55 : .28));
+      textGlow(castTxt, CW/2, cy - 6, 'bold 10px sans-serif', col, 'center', stage2 ? 6 : 0);
+      if (immune) { ctx.strokeStyle = rgba(stage2 ? '#ff2d48' : '#ff3b3b', .35 + .45 * prog); ctx.lineWidth = 3; ctx.strokeRect(bx - 2, by - 2, bw + 4, bh + 4); }
     } else if (boss.castRecovery > 0) {
-      textGlow(`破绽! 受伤 +25% (${boss.castRecovery.toFixed(1)}s)`, CW/2, by + 42, 'bold 10px sans-serif', '#a8ffea', 'center');
+      const recTxt = `破绽! 受伤 +25% (${boss.castRecovery.toFixed(1)}s)`;
+      ctx.save(); ctx.font = 'bold 10px sans-serif';
+      const rw = ctx.measureText(recTxt).width;
+      ctx.restore();
+      roundRect(CW/2 - rw/2 - 7, by + 34, rw + 14, 13, 4, 'rgba(4,16,18,.82)', rgba('#a8ffea', .35));
+      textGlow(recTxt, CW/2, by + 44, 'bold 10px sans-serif', '#a8ffea', 'center');
     }
   } else if (G.state==='play') {
     const n=G.enemies.filter(e=>!e.isAlly).length;

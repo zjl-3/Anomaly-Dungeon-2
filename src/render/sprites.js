@@ -237,10 +237,9 @@ function drawEnemyArt(e, x, y) {
     if (e.type === 'frostling') { drawGlow(x, yy, 12, '#8deaff', .25); }
   }
   ctx.globalAlpha = 1;
-  // 预警圈
+  // 预警圈（v0.9：暗色垫底 + 亮色描边，任意底色可读）
   if (e.chargeTimer > 0 && (ai === 'charge' || ai === 'dash')) {
-    ctx.strokeStyle = 'rgba(255,90,60,' + (0.4 + Math.sin(t*26)*.3) + ')'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(x, yy, e.r + 7, 0, Math.PI*2); ctx.stroke();
+    warnRing(x, yy, e.r + 7, '#ff6a44', 0.5 + Math.sin(t*26)*.3, 2);
   }
   // 状态图标
   let sx = x - 6;
@@ -254,6 +253,28 @@ function drawEnemyArt(e, x, y) {
     P(bx, by, Math.round(w * clamp(e.hp/e.maxHp,0,1)), 3, e.isAlly ? '#66ffcc' : (e.elite ? '#ffcc44' : '#ff5a5a'));
     P(bx, by, Math.round(w * clamp(e.hp/e.maxHp,0,1)), 1, 'rgba(255,255,255,.35)');
   }
+}
+
+// ---- v0.9 预警几何助手（纯渲染）：暗色垫底 + 亮色描边 ----
+function warnRing(x, y, r, color, alpha, lw) {
+  const w = lw || 2, a = clamp(alpha, 0, 1);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(3,6,13,.82)'; ctx.lineWidth = w + 3.5; ctx.stroke();
+  ctx.strokeStyle = rgba(color, a); ctx.lineWidth = w; ctx.stroke();
+  ctx.restore();
+}
+function warnWedge(cx, cy, r, a0, a1, color, alpha, lw) {
+  if (a1 - a0 < 0.01) return;
+  const w = lw || 2, a = clamp(alpha, 0, 1);
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a1); ctx.closePath();
+  ctx.fillStyle = 'rgba(4,7,15,.34)'; ctx.fill();
+  ctx.fillStyle = rgba(color, .06 + .14 * a); ctx.fill();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(3,6,13,.85)'; ctx.lineWidth = w + 3.5; ctx.stroke();
+  ctx.strokeStyle = rgba(color, a); ctx.lineWidth = w; ctx.stroke();
+  ctx.restore();
 }
 
 // ---- Boss 像素造型 ----
@@ -336,29 +357,67 @@ function drawBossArt(e) {
   if (e.castTimer > 0 && e.castDur > 0) {
     const prog = clamp(1 - e.castTimer / e.castDur, 0, 1);
     const immune = bossCastDR(e) >= 1;
-    // 落点预警：读条开始时锁定，玩家靠走位/冲刺无敌帧规避
+    // 落点预警：读条开始时锁定，玩家靠走位/冲刺无敌帧规避（暗色垫底 + 亮色描边）
     const tg = e.castTarget;
-    if (tg && (e.bossType === 'chaos' || e.bossType === 'frostking' || e.bossType === 'void')) {
+    // 第二段连招是弹幕型 pattern，主技能的落点圈不再适用，避免错误预警
+    if (e.castStage !== 2 && tg && (e.bossType === 'chaos' || e.bossType === 'frostking' || e.bossType === 'void')) {
       const rr = e.bossType === 'void' ? 56 : 46;
-      ctx.strokeStyle = rgba('#ff5c5c', .35 + .45 * prog); ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(tg.x, tg.y, rr * (1.25 - .25 * prog), 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = 'rgba(4,7,15,.30)'; ctx.beginPath(); ctx.arc(tg.x, tg.y, rr, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = rgba('#ff5c5c', .06 + .12 * prog);
       ctx.beginPath(); ctx.arc(tg.x, tg.y, rr, 0, Math.PI * 2); ctx.fill();
-    } else if (tg && e.bossType === 'ember') {
+      warnRing(tg.x, tg.y, rr * (1.25 - .25 * prog), '#ff5c5c', .35 + .45 * prog, 2);
+    } else if (e.castStage !== 2 && tg && e.bossType === 'ember') {
       const dx = tg.x - e.x, dy = tg.y - e.y;
-      ctx.strokeStyle = rgba('#ff7733', .25 + .5 * prog); ctx.lineWidth = 2;
       for (let i = 1; i <= 3; i++) {
         const hx = clamp(e.x + dx * (i / 3), OX + 45, OX + ROOM_W * S - 45);
         const hy = clamp(e.y + dy * (i / 3), OY + 40, OY + ROOM_H * S - 40);
-        ctx.beginPath(); ctx.arc(hx, hy, 30 * (1.2 - .2 * prog), 0, Math.PI * 2); ctx.stroke();
+        warnRing(hx, hy, 30 * (1.2 - .2 * prog), '#ff7733', .25 + .5 * prog, 2);
       }
-    } else if (tg && (e.bossType === 'night' || e.bossType === 'nameless')) {
-      ctx.strokeStyle = rgba('#ffe9a8', .25 + .45 * prog); ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(tg.x, tg.y, 26 * (1.3 - .3 * prog), 0, Math.PI * 2); ctx.stroke();
+    } else if (e.castStage !== 2 && tg && (e.bossType === 'night' || e.bossType === 'nameless')) {
+      warnRing(tg.x, tg.y, 26 * (1.3 - .3 * prog), '#ffe9a8', .25 + .45 * prog, 2);
+    }
+    // 扇形连招预警（v0.9）：第二段 fan 读条时朝锁定落点画出扇形；gap>0 时中央留缺角安全通道
+    if (e.castStage === 2 && tg && typeof BOSS_CASTS !== 'undefined') {
+      const castCfg = BOSS_CASTS[e.bossType];
+      const pat = castCfg && castCfg.combo && castCfg.combo.pattern;
+      if (pat && pat.type === 'fan') {
+        const base = Math.atan2(tg.y - e.y, tg.x - e.x);
+        const spread = pat.spread !== undefined ? pat.spread : .22;
+        const gap = pat.gap || 0;
+        const arc = pat.arc !== undefined ? pat.arc : Math.max(.6, (pat.n - 1) * spread + gap || 1.3);
+        // 半径射到房间边界（上限约 300 逻辑像素）
+        const dxb = Math.cos(base), dyb = Math.sin(base);
+        let reach = 300;
+        if (dxb > 1e-4) reach = Math.min(reach, (OX + ROOM_W * S - 10 - e.x) / dxb);
+        else if (dxb < -1e-4) reach = Math.min(reach, (OX + 10 - e.x) / dxb);
+        if (dyb > 1e-4) reach = Math.min(reach, (OY + ROOM_H * S - 8 - e.y) / dyb);
+        else if (dyb < -1e-4) reach = Math.min(reach, (OY + 8 - e.y) / dyb);
+        reach = clamp(reach, 50, 300);
+        const arcNow = Math.min(arc, Math.max(gap + .16, arc * (.55 + .45 * prog)));
+        const alpha = .22 + .5 * prog, fcol = '#ff5c5c';
+        if (gap > 0) {
+          const half = gap / 2, outer = arcNow / 2;
+          if (outer > half + .01) {
+            warnWedge(e.x, e.y, reach, base - outer, base - half, fcol, alpha, 2);
+            warnWedge(e.x, e.y, reach, base + half, base + outer, fcol, alpha, 2);
+          }
+          // 安全通道：中央细虚线（向外流动）
+          ctx.save();
+          ctx.setLineDash([5, 4]); ctx.lineDashOffset = -G.time * 18;
+          const r0 = R + 14, r1 = reach - 4;
+          ctx.beginPath();
+          ctx.moveTo(e.x + Math.cos(base) * r0, e.y + Math.sin(base) * r0);
+          ctx.lineTo(e.x + Math.cos(base) * r1, e.y + Math.sin(base) * r1);
+          ctx.strokeStyle = 'rgba(3,6,13,.8)'; ctx.lineWidth = 4; ctx.stroke();
+          ctx.strokeStyle = rgba('#a8ffea', .45 + .4 * prog); ctx.lineWidth = 1.5; ctx.stroke();
+          ctx.restore();
+        } else {
+          warnWedge(e.x, e.y, reach, base - arcNow / 2, base + arcNow / 2, fcol, alpha, 2);
+        }
+      }
     }
     // 威压环（技能名与减伤条统一绘制在顶部 Boss 血条下方，避免遮挡）
-    ctx.strokeStyle = rgba(immune ? '#ff3b3b' : '#ffb347', .25 + .55 * prog); ctx.lineWidth = immune ? 4 : 3;
-    ctx.beginPath(); ctx.arc(x, y, R + 32 * (1 - prog * .6), 0, Math.PI * 2); ctx.stroke();
+    warnRing(x, y, R + 32 * (1 - prog * .6), immune ? '#ff3b3b' : '#ffb347', .25 + .55 * prog, immune ? 4 : 3);
   }
   // v0.7 追击冲刺预警：虚线弹道 + 终点红圈（预警 0.5s）→ 冲刺阶段拉出残影轨迹
   if (e.chaseDash) {
@@ -367,12 +426,13 @@ function drawBossArt(e) {
       const prog = clamp(1 - cd.tel / .5, 0, 1);
       ctx.save();
       ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = 'rgba(3,6,13,.82)'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(cd.tx, cd.ty); ctx.stroke();
       ctx.strokeStyle = `rgba(255,70,60,${(.35 + .45 * prog).toFixed(3)})`; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(cd.tx, cd.ty); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.strokeStyle = `rgba(255,70,60,${(.5 + .4 * prog).toFixed(3)})`; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.arc(cd.tx, cd.ty, 26 * (1.4 - .4 * prog), 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
+      warnRing(cd.tx, cd.ty, 26 * (1.4 - .4 * prog), '#ff463c', .5 + .4 * prog, 2.5);
     } else if (cd.dashing > 0) {
       const dx = cd.tx - x, dy = cd.ty - y, d = Math.hypot(dx, dy) || 1;
       ctx.strokeStyle = 'rgba(255,70,60,.5)'; ctx.lineWidth = 3;
@@ -383,7 +443,6 @@ function drawBossArt(e) {
     }
   }
   if (e.castRecovery > 0) {
-    ctx.strokeStyle = rgba('#a8ffea', .5); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(x, y, R + 10, 0, Math.PI * 2); ctx.stroke();
+    warnRing(x, y, R + 10, '#a8ffea', .5, 2);
   }
 }

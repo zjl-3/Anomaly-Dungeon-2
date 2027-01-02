@@ -144,6 +144,27 @@ JS = r"""
   const hLow = spawnEnemy('healer', 5), hHigh = spawnEnemy('healer', 30);
   out.healDecay = { lowHeals: hLow.healsLeft, highHeals: hHigh.healsLeft, ok: hHigh.healsLeft < hLow.healsLeft };
 
+  // 10) v0.9 真实派发路径：updateBossCast 必须走到 resolveComboCast 并按 pattern 产出弹幕
+  //     （v0.7 旧代码在 startComboCast 里清空 comboInfo，导致第二段读条结束又调 resolveBossCast，连招从未触发）
+  startGame(43210); G.room = 9; generateRoom(10);
+  const rb = G.enemies.find(e => e.isBoss);
+  rb.entering = false; rb.transition = 0; rb.invuln = false; rb.hidden = false;
+  rb.castCd = 0; rb.castRecovery = 0; rb.abyssWindow = 0;
+  for (const m of G.enemies) if (m.type === 'minion' && !m.isAlly) m.dead = true;
+  const bulletsBefore = G.bullets.length;
+  let comboName = '', comboStage = 0, comboDone = false;
+  startBossCast(rb);
+  for (let i = 0; i < 400 && !comboDone; i++) {
+    updateBossCast(rb, 1 / 60);
+    if (rb.castIsCombo && rb.castTimer > 0) { comboName = rb.castName; comboStage = rb.castStage; }
+    if (comboName && !rb.castIsCombo && rb.castTimer === 0 && rb.castRecovery > 0) comboDone = true;
+  }
+  out.runtimeCombo = { comboName, comboStage, comboDone,
+    bullets: G.bullets.length - bulletsBefore,
+    expected: BOSS_CASTS.abyss.combo.pattern.n,
+    ok: comboName === BOSS_CASTS.abyss.combo.name && comboStage === 2
+        && comboDone && G.bullets.length - bulletsBefore === BOSS_CASTS.abyss.combo.pattern.n };
+
   SIM_MODE = false;
   return out;
 }
@@ -169,6 +190,7 @@ async def main():
           and r["lockedTarget"]["ok"] and r["chase"]["ok"] and r["enrage"]["ok"]
           and r["hitStop"]["ok"] and r["deathFx"]["ok"] and r["summonCap"]["ok"]
           and r["healDecay"]["ok"] and not errs
+          and r["runtimeCombo"]["ok"]
           and all(v.get("started") and v.get("drOk") and v.get("unbreakable")
                   and v.get("comboScheduled") and v.get("comboStarted")
                   and v.get("resolved") and v.get("recoveryOk")

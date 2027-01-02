@@ -132,3 +132,4 @@ python3 tools/sim_summary.py data/results_v08.json --compare data/results_v08_ba
 - **输入缓冲**：`resolveLiveInput()` 用 `G.simStep` 帧计数（`INPUT_BUFFER_FRAMES=9`）缓存冲刺/大招请求，不读真实时钟；回放与 `AnomalySim` 走另一条输入路径，不受缓冲影响。
 - **FX 对象池**：`src/render/fx.js` 的 `FX_POOL` 假定所有粒子/环/飘字都经 `spawn*` 创建并在 `updateFx` 中回池；不要在其它模块直接往 `G.particles` 等数组 push 新对象。
 - **跨局泄漏教训**：`startGame()` 必须重置所有会被 `update()` 读取的计时字段（v0.8 补了 `hitStop/bossPressure/heartTimer/deathBlasts/deathBlastColor`）。回归见 `tools/qa_v08.py`。
+- **Boss 连招（v0.9）**：第二段弹幕写成 `BOSS_CASTS[type].combo.pattern` 数据（`src/game/boss.js` 的 `fireComboPattern` 解释）；`e.castStage`（0/1/2）给渲染层画阶段条与扇形预警；`e.castIsCombo` 是派发到 `resolveComboCast` 的唯一依据（`comboInfo` 在 `startComboCast` 里被清空，不可用于判断）。

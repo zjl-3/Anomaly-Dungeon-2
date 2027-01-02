@@ -328,7 +328,7 @@ function spawnBoss(roomNum) {
     invuln:false, hidden:false, shieldHp:0, enraged:false,
     vacateTimer:5, vacating:0, summonedAtHalf:false, darkPlayerId:null,
     abyssWindow:0, abyssPrevMinions:0,
-    castCd:5.5, castTimer:0, castDur:0, castName:'', castTarget:null, castRecovery:0,
+    castCd:5.5, castTimer:0, castDur:0, castName:'', castTarget:null, castRecovery:0, castStage:0, castIsCombo:false,
     comboTimer:0, comboInfo:null, chaseDash:null, hasteTimer:0,
     transition:0, phaseName:'', slowTimer:0, freezeTimer:0, burnTimer:0, vulnTimer:0, burnTick:0 };
   if (cfg.type==='abyss') { e.invuln=true; for(let i=0;i<2;i++) spawnAbyssMinion(roomNum); }

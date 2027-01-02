@@ -10,7 +10,14 @@
 
 单文件 HTML 游戏原型预览版仓库。直接打开 [index.html](index.html) 即可体验（无服务器、无外部依赖、支持桌面与移动端），或访问 GitHub Pages：**https://zjl-3.github.io/Anomaly-Dungeon-2/**
 
-## 最新预览版：v0.8
+## 最新预览版：v0.9
+
+- **修掉 v0.7 的连招派发 bug**：第二段连招从未真正触发（`comboInfo` 被清空后派发仍看它），Boss 一直卡在「主技能 ↔ 连招读条」循环里；改用 `castIsCombo` 派发，`qa_boss_casts` 新增走真实时间线的 `runtimeCombo` 断言。
+- **连招弹幕数据化**：9 位 Boss 的 `combo.pattern`（`ring / fan / spiral / homing / aimed / haste`，支持 `arc` / `gap`）；深渊之主改为 `fan n:8 arc:1.9 gap:.55`（带 0.55 rad 安全通道），方向锁定读条落点、与预警同向。改写后 210 局与 v0.8 逐字段一致。
+- **Boss 战可读性**：阶段条（阶段 x/y + 分段小格）、「❖ 连招 · 第二段」亮红双线读条标签、预警几何暗底亮线、扇形双翼 + 虚线安全通道。
+- **1400 局对照**：通关 12.1%→13.5%；第 10 层通过率 54.7%→56.9%；第 5 层 78.5%→78.6%。
+
+## 上一版：v0.8
 
 - **手感**：冲刺/大招 **150ms 输入缓冲**（冷却中按下不再被丢弃，方向在按下瞬间冻结）；受击方向性震屏；受击红边 0.25s 衰减 + 低血量脉冲红晕。
 - **性能**：粒子/环/飘字/尘埃对象池 + 移除每帧 `splice`；新增 `tools/perf_probe.py` 帧耗探针（60fps / 0 长帧 / JS 主线程均值 0.84ms）。
@@ -59,6 +66,7 @@ python3 tools/sim_summary.py data/results_v08.json --compare data/results_v08_ba
 
 | 版本 | 内容 |
 |---|---|
+| v0.9 | 连招派发 bug 修复 + 弹幕 pattern 数据化 + Boss 阶段条/第二段标签/扇形预警 + 深渊之主缺口扇形 |
 | v0.8 | 手感（输入缓冲/方向震屏/受击反馈）+ 性能（FX 对象池）+ 跨局确定性修复 + 鬼修/符箓师平衡 + 4 个新工具 |
 | v0.7 | 压迫感全面强化：连招第二段 + 低血狂暴 + 追击扑击 + hit-stop + 死亡演出（借鉴 Shattered Pixel Dungeon / swarmU / SpaceHuggers）；210 局通关 31、超时 7，Boss5 职业极差收敛至 13.4pp |
 | v0.6 | Boss 霸体不可打断 + 分层减伤/免疫 + 落点锁定 + 破绽窗；深渊无敌 dead 判定修复；210 局通关 34、超时 5 |

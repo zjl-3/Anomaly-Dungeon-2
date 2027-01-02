@@ -8,26 +8,80 @@
 // ============================================================
 //  Boss 非弹幕读条技能（v0.6）：霸体不可打断 + 分层减伤/免疫 + 落点锁定 + 破绽窗
 // ============================================================
+// v0.9 数据驱动弹幕 pattern：第二段连招的弹幕由 combo.pattern 描述，统一由 fireComboPattern 解释。
+// 支持 ring（环形，spin 随时间旋转）/ fan（扇形自瞄）/ spiral（无偏置环形）/ homing（追踪）/ aimed（密集自瞄）/ haste（加速）
+// 可选字段：n 数量、spd 速度、spread 相邻间隔(rad)、arc 总张角(rad)、gap 中央缺口(rad，安全通道)、
+//           r 半径、life 存活秒、color 颜色、spin 环形旋转系数、turnRate 追踪转向、toast 提示文案
 const BOSS_CASTS = {
   nameless:  { name:'镜影换位', dur:1.3,  cd:9.0,  hint:'不可打断 · 离开红圈，避免被换位贴脸',
-    combo:{ name:'镜潮横扫', dur:0.8, n:10, spd:200, kind:'ring' } },
+    combo:{ name:'镜潮横扫', dur:0.8, pattern:{ type:'ring', n:10, spd:200 } } },
   abyss:     { name:'深渊吞噬', dur:1.4,  cd:9.5,  hint:'不可打断 · 清小怪可削弱回血',
-    combo:{ name:'暗渊喷涌', dur:0.75, n:7, spd:190, kind:'fan' } },
+    combo:{ name:'暗渊喷涌', dur:0.75, pattern:{ type:'fan', n:8, arc:1.9, gap:0.55, spd:170 } } },
   chaos:     { name:'秩序重构', dur:1.45, cd:10.0, hint:'不可打断 · 离开锁定火场，待破绽爆发',
-    combo:{ name:'相位乱流', dur:0.8, n:14, spd:170, kind:'spiral' } },
+    combo:{ name:'相位乱流', dur:0.8, pattern:{ type:'spiral', n:14, spd:170 } } },
   night:     { name:'长夜降临', dur:1.45, cd:10.0, hint:'不可打断 · 离开锁定落点，勿被瞬移贴身',
-    combo:{ name:'夜幕重压', dur:0.75, n:3, spd:150, kind:'homing' } },
+    combo:{ name:'夜幕重压', dur:0.75, pattern:{ type:'homing', n:3, spd:150 } } },
   void:      { name:'引力坍缩', dur:1.35, cd:9.5,  hint:'不可打断 · 远离黑洞落点，留冲刺抗拉扯',
-    combo:{ name:'引力残响', dur:0.7, n:6, spd:185, kind:'aimed' } },
+    combo:{ name:'引力残响', dur:0.7, pattern:{ type:'aimed', n:6, spd:185 } } },
   ember:     { name:'熔岩改写', dur:1.5,  cd:9.0,  hint:'不可打断 · 侧移避开熔岩带',
-    combo:{ name:'烈焰风暴', dur:0.8, n:8, spd:195, kind:'ring' } },
+    combo:{ name:'烈焰风暴', dur:0.8, pattern:{ type:'ring', n:8, spd:195 } } },
   frostking: { name:'绝对零度', dur:1.45, cd:9.5,  hint:'不可打断 · 离开锁定冰域',
-    combo:{ name:'霜刺齐射', dur:0.7, n:8, spd:210, kind:'fan' } },
+    combo:{ name:'霜刺齐射', dur:0.7, pattern:{ type:'fan', n:8, spd:210 } } },
   clock:     { name:'时间回溯', dur:1.4,  cd:10.0, hint:'不可打断 · 蓄势待破绽，勿硬拼',
-    combo:{ name:'时滞加速', dur:0.6, n:0, spd:0, kind:'haste' } },
+    combo:{ name:'时滞加速', dur:0.6, pattern:{ type:'haste', toast:'时滞加速 · 弹幕变快' } } },
   hydra:     { name:'万相再生', dur:1.45, cd:9.5,  hint:'不可打断 · 优先清新生小怪，待破绽爆发',
-    combo:{ name:'万相毒环', dur:0.8, n:9, spd:175, kind:'ring' } },
+    combo:{ name:'万相毒环', dur:0.8, pattern:{ type:'ring', n:9, spd:175 } } },
 };
+// 各 pattern 类型的默认参数（v0.7 等价映射：与旧 switch 分支的 r/life/color/spread 逐字段一致）
+const PATTERN_DEFAULTS = {
+  ring:   { r:4,   life:4.5, spin:1 },
+  fan:    { r:4,   life:4,   spread:.22 },
+  spiral: { r:3.5, life:4.5, color:'#cc88ff' },
+  homing: { r:4,   life:5,   spread:.6, color:'#aa66ff', turnRate:1.1 },
+  aimed:  { r:4,   life:3.6, spread:.16, color:'#8866ff' },
+};
+function comboPatternOf(info) {
+  if (!info) return null;
+  if (info.pattern) return info.pattern;
+  if (info.kind) return { type: info.kind, n: info.n || 0, spd: info.spd || 0 }; // 兼容 v0.7 kind 写法
+  return null;
+}
+// 生成一次连招弹幕：base 为「朝玩家」的方向角，spd 为已乘狂暴系数的速度
+function fireComboPattern(e, spec, base, spd, dmg) {
+  const D = PATTERN_DEFAULTS[spec.type] || {};
+  const n = spec.n || 0;
+  const r = spec.r !== undefined ? spec.r : D.r;
+  const life = spec.life !== undefined ? spec.life : D.life;
+  const color = spec.color || D.color || e.color;
+  const gap = spec.gap || 0;
+  const angles = [];
+  if (spec.type === 'ring' || spec.type === 'spiral') {
+    const spin = spec.type === 'ring' ? (spec.spin !== undefined ? spec.spin : D.spin) : 0;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2 + (spin ? G.time * spin : 0);
+      if (gap > 0 && Math.abs(Math.atan2(Math.sin(a - base), Math.cos(a - base))) < gap / 2) continue; // 缺口 = 安全通道
+      angles.push(a);
+    }
+  } else if (spec.type === 'fan' || spec.type === 'homing' || spec.type === 'aimed') {
+    const spread = spec.spread !== undefined ? spec.spread : D.spread;
+    if (gap > 0) {
+      // 带中央缺口的扇形：子弹分成左右两翼，缺口始终对准玩家（可读安全通道）
+      const arc = spec.arc !== undefined ? spec.arc : (n - 1) * spread + gap;
+      const side = arc / 2 - gap / 2;       // 每翼张角
+      const nL = Math.floor(n / 2), nR = n - nL;
+      for (let i = 0; i < nL; i++) angles.push(base - gap / 2 - (i + 0.5) * (side / nL));
+      for (let i = 0; i < nR; i++) angles.push(base + gap / 2 + (i + 0.5) * (side / nR));
+    } else {
+      for (let i = 0; i < n; i++) angles.push(base + (i - (n - 1) / 2) * spread);
+    }
+  }
+  for (const a of angles) {
+    const b = { x:e.x, y:e.y, vx:Math.cos(a) * spd, vy:Math.sin(a) * spd, r, fromPlayer:false, life, color, dmg };
+    if (spec.type === 'homing') { b.homing = true; b.turnRate = spec.turnRate !== undefined ? spec.turnRate : D.turnRate; }
+    pushBullet(b);
+  }
+  return angles.length;
+}
 const BOSS_CAST_RECOVERY = 1.5;
 // 读条期间伤害减免：前中期减半 → 中后期 75% → 25 层起完全免疫
 function bossCastDR(e) {
@@ -44,7 +98,7 @@ function startBossCast(e) {
   const p = G.player;
   // 后期读条略收紧，但保底 1.15s 可读窗口
   const dur = Math.max(1.15, cfg.dur * (G.room >= 25 ? .85 : 1));
-  e.castName = cfg.name; e.castDur = dur; e.castTimer = dur;
+  e.castName = cfg.name; e.castDur = dur; e.castTimer = dur; e.castStage = 1; e.castIsCombo = false;
   e.castCd = cfg.cd * (e.phase >= 3 ? .88 : 1) * (e.enraged ? .72 : 1);
   e.castTarget = { x:p.x, y:p.y };
   e.castRecovery = 0;
@@ -54,7 +108,7 @@ function startBossCast(e) {
 }
 function resolveBossCast(e) {
   const p = G.player, cfg = BOSS_CASTS[e.bossType], tgt = e.castTarget || { x:p.x, y:p.y };
-  e.castTimer = 0; e.castDur = 0; e.castName = ''; e.castTarget = null;
+  e.castTimer = 0; e.castDur = 0; e.castName = ''; e.castTarget = null; e.castStage = 0; e.castIsCombo = false;
   e.castRecovery = BOSS_CAST_RECOVERY; // 技能结束后 1.5s 破绽期，受伤 +25%
   if (!cfg) return;
   screenFlash(.28, e.color); G.shake = Math.max(G.shake, 9);
@@ -150,39 +204,30 @@ function startComboCast(e) {
   const dur = Math.max(0.6, cb.dur * (G.room >= 25 ? .85 : 1) * (e.enraged ? .9 : 1));
   e.castName = cb.name; e.castDur = dur; e.castTimer = dur;
   e.castTarget = { x:p.x, y:p.y };
+  e.castStage = 2; // v0.9：UI 用「连招 · 第二段」标签与扇形预警
+  e.castIsCombo = true; // v0.9 修复：派发以本标记为准（startComboCast 会清空 comboInfo，旧判断导致第二段永远走不到 resolveComboCast）
   e.comboInfo = null;
   sfx('boss');
 }
 function resolveComboCast(e) {
   const p = G.player, tgt = e.castTarget || { x:p.x, y:p.y };
   const info = BOSS_CASTS[e.bossType] && BOSS_CASTS[e.bossType].combo;
-  e.castTimer = 0; e.castDur = 0; e.castName = ''; e.castTarget = null;
+  e.castTimer = 0; e.castDur = 0; e.castName = ''; e.castTarget = null; e.castStage = 0; e.castIsCombo = false;
   e.castRecovery = BOSS_CAST_RECOVERY;
   scheduleChaseDash(e); // 连招放完后 Boss 扑击收尾
-  if (!info) return;
+  const spec = comboPatternOf(info);
+  if (!spec) return;
   screenFlash(.22, e.color); G.shake = Math.max(G.shake, 7);
   spawnRing(e.x, e.y, 44, e.color, .35, 3);
-  const base = Math.atan2(p.y - e.y, p.x - e.x), dmg = e.damage || 1;
-  const kind = info.kind, n = info.n, spd = info.spd * (e.enraged ? 1.12 : 1);
-  if (kind === 'ring') {
-    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2 + G.time;
-      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:4, fromPlayer:false, life:4.5, color:e.color, dmg }); }
-  } else if (kind === 'fan') {
-    for (let i = 0; i < n; i++) { const a = base + (i - (n-1)/2) * .22;
-      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:4, fromPlayer:false, life:4, color:e.color, dmg }); }
-  } else if (kind === 'spiral') {
-    for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2;
-      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:3.5, fromPlayer:false, life:4.5, color:'#cc88ff', dmg }); }
-  } else if (kind === 'homing') {
-    for (let i = 0; i < n; i++) { const a = base + (i - (n-1)/2) * .6;
-      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:4, fromPlayer:false, life:5, color:'#aa66ff', dmg, homing:true, turnRate:1.1 }); }
-  } else if (kind === 'aimed') {
-    for (let i = 0; i < n; i++) { const a = base + (i - (n-1)/2) * .16;
-      pushBullet({ x:e.x, y:e.y, vx:Math.cos(a)*spd, vy:Math.sin(a)*spd, r:4, fromPlayer:false, life:3.6, color:'#8866ff', dmg }); }
-  } else if (kind === 'haste') {
+  if (spec.type === 'haste') {
     e.hasteTimer = 2.4;
-    showToast('时滞加速 · 弹幕变快');
+    showToast(spec.toast || '时滞加速 · 弹幕变快');
+    return;
   }
+  // v0.9：方向锁定到「读条开始时的落点」castTarget，与扇形/落点预警保持一致（旧版用释放瞬间玩家位置，会让预警指向与实际弹幕错位）
+  const base = Math.atan2(tgt.y - e.y, tgt.x - e.x), dmg = e.damage || 1;
+  const spd = (spec.spd || 0) * (e.enraged ? 1.12 : 1);
+  fireComboPattern(e, spec, base, spd, dmg);
 }
 // v0.7 追击冲刺：阶段 2 起或狂暴时，技能读条结束后 Boss 向玩家锁定点扑击
 function scheduleChaseDash(e) {
@@ -233,7 +278,7 @@ function updateBossCast(e, dt) {
     e.castTimer -= dt;
     // 霸体读条：不可打断，缓慢逼近保持压迫；技能落点已锁定，靠走位与冲刺无敌帧应对
     bossApproach(e, dt, getEnemySpeedMult(), 70, 26);
-    if (e.castTimer <= 0) { if (e.comboInfo) resolveComboCast(e); else resolveBossCast(e); }
+    if (e.castTimer <= 0) { if (e.castIsCombo) resolveComboCast(e); else resolveBossCast(e); }
     return e.castTimer > 0;
   }
   e.castCd = (e.castCd || 0) - dt;
